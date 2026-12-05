@@ -36,6 +36,32 @@ export const REGISTRATION_DOCUMENT_SLOTS: readonly DocumentUploadSlotConfig[] = 
   },
 ] as const;
 
+export const COORDINATOR_DOCUMENT_TYPES = [
+  'pgr',
+  'pcmso',
+  'ficha_epi',
+  'ctps',
+  'integracao',
+  'nr10',
+  'os',
+  'nr7',
+  'nr35',
+  'aso',
+] as const;
+
+export const COORDINATOR_DOCUMENT_SLOTS: readonly DocumentUploadSlotConfig[] = [
+  { type: 'pgr', title: 'PGR', description: 'Programa de Gerenciamento de Riscos (PDF)', accept: '.pdf' },
+  { type: 'pcmso', title: 'PCMSO', description: 'Programa de Controle Médico de Saúde Ocupacional (PDF)', accept: '.pdf' },
+  { type: 'ficha_epi', title: 'Ficha de EPI', description: 'Ficha de Entrega de Equipamento de Proteção Individual (PDF)', accept: '.pdf' },
+  { type: 'ctps', title: 'CTPS', description: 'Carteira de Trabalho e Previdência Social (PDF)', accept: '.pdf' },
+  { type: 'integracao', title: 'Integração', description: 'Integração de Segurança e SMS (PDF)', accept: '.pdf' },
+  { type: 'nr10', title: 'NR-10', description: 'Segurança em Instalações e Serviços em Eletricidade (PDF)', accept: '.pdf' },
+  { type: 'os', title: 'OS', description: 'Ordem de Serviço (PDF)', accept: '.pdf' },
+  { type: 'nr7', title: 'NR-7', description: 'Programa de Controle Médico (PDF)', accept: '.pdf' },
+  { type: 'nr35', title: 'NR-35', description: 'Trabalho em Altura (PDF)', accept: '.pdf' },
+  { type: 'aso', title: 'ASO', description: 'Atestado de Saúde Ocupacional (PDF)', accept: '.pdf' },
+] as const;
+
 export const MAX_PDF_UPLOAD_BYTES = 650 * 1024;
 const TARGET_IMAGE_BYTES = 520 * 1024;
 const MAX_IMAGE_DIMENSION = 1600;
@@ -165,9 +191,14 @@ export async function prepareAttachmentFile(
   file: File,
   tipo: RegistrationDocumentType
 ): Promise<RegistrationDocumentAttachmentInput> {
+  const isCoordinatorDoc = (COORDINATOR_DOCUMENT_TYPES as readonly string[]).includes(tipo);
   const resolvedMime = resolveFileMimeType(file);
   if (!resolvedMime) {
     throw new Error('Formato não suportado. Envie um arquivo PDF, JPG, PNG ou WEBP.');
+  }
+
+  if (isCoordinatorDoc && resolvedMime !== 'application/pdf') {
+    throw new Error('Formato não suportado. Este documento técnico exige arquivo PDF.');
   }
 
   let finalBytes: Uint8Array;

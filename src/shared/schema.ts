@@ -170,7 +170,21 @@ export const registrationAdminMetaSchema = z.object({
   viewed: z.boolean().optional(),
 });
 
-export const REGISTRATION_DOCUMENT_TYPES = ['rg', 'cnh', 'certificado_mei'] as const;
+export const REGISTRATION_DOCUMENT_TYPES = [
+  'rg',
+  'cnh',
+  'certificado_mei',
+  'pgr',
+  'pcmso',
+  'ficha_epi',
+  'ctps',
+  'integracao',
+  'nr10',
+  'os',
+  'nr7',
+  'nr35',
+  'aso',
+] as const;
 export type RegistrationDocumentType = (typeof REGISTRATION_DOCUMENT_TYPES)[number];
 
 export const DOCUMENT_MIME_TYPES = [

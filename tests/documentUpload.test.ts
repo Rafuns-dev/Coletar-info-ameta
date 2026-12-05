@@ -7,6 +7,7 @@ import {
 import {
   base64ToUint8Array,
   buildAttachmentDataUrl,
+  COORDINATOR_DOCUMENT_SLOTS,
   formatBytesLabel,
   REGISTRATION_DOCUMENT_SLOTS,
   sanitizeAttachmentFileName,
@@ -22,6 +23,15 @@ test('REGISTRATION_DOCUMENT_SLOTS define exatamente RG, CNH e Certificado MEI', 
     REGISTRATION_DOCUMENT_SLOTS.map((slot) => slot.title),
     ['RG', 'CNH', 'Certificado MEI']
   );
+});
+
+test('COORDINATOR_DOCUMENT_SLOTS define os 10 documentos técnicos em PDF', () => {
+  assert.equal(COORDINATOR_DOCUMENT_SLOTS.length, 10);
+  assert.equal(COORDINATOR_DOCUMENT_SLOTS[0].type, 'pgr');
+  assert.equal(COORDINATOR_DOCUMENT_SLOTS[9].type, 'aso');
+  for (const slot of COORDINATOR_DOCUMENT_SLOTS) {
+    assert.equal(slot.accept, '.pdf');
+  }
 });
 
 test('uint8ArrayToBase64 e base64ToUint8Array preservam os bytes exatamente', () => {

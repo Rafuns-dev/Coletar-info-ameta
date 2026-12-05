@@ -10,6 +10,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
@@ -491,5 +492,65 @@ describe('Firestore Security Rules — Ameta Prestadores', () => {
         cadastroId: 'outro-id',
       })
     );
+  });
+
+  it('11. Documentos técnicos (PGR, CTPS) e validades (subcoleção e collectionGroup): equipe lê/envia PDF, visitante e inativo negados', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const inativoDb = testEnv
+      .authenticatedContext('inativo-uid', { email: 'inativo@ameta.com.br' })
+      .firestore();
+    const operadorDb = testEnv
+      .authenticatedContext('operador-uid', { email: 'operador@ameta.com.br' })
+      .firestore();
+    const adminDb = testEnv
+      .authenticatedContext('admin-uid', { email: 'admin@ameta.com.br' })
+      .firestore();
+
+    const batch = writeBatch(operadorDb);
+    batch.set(doc(operadorDb, 'cadastros', 'cad-existente-1', 'documentos', 'pgr'), {
+      tipo: 'pgr',
+      nomeArquivo: 'pgr.pdf',
+      mimeType: 'application/pdf',
+      tamanhoBytes: 256,
+      conteudoBase64: 'JVBERi0xLjQK',
+      criadoEm: serverTimestamp(),
+      atualizadoEm: serverTimestamp(),
+    });
+    batch.set(doc(operadorDb, 'cadastros', 'cad-existente-1', 'validades', 'pgr'), {
+      tipo: 'pgr',
+      validade: '2027-05-01',
+      nomeArquivo: 'pgr.pdf',
+      criadoEm: serverTimestamp(),
+      atualizadoEm: serverTimestamp(),
+    });
+    await assertSucceeds(batch.commit());
+
+    // Equipe pode listar subcoleção validades e collectionGroup('validades')
+    await assertSucceeds(getDocs(collection(operadorDb, 'cadastros', 'cad-existente-1', 'validades')));
+    await assertSucceeds(getDocs(collectionGroup(operadorDb, 'validades')));
+    await assertSucceeds(getDocs(collectionGroup(adminDb, 'validades')));
+
+    // Visitante e inativo não podem ler validades nem collectionGroup
+    await assertFails(getDocs(collection(anonDb, 'cadastros', 'cad-existente-1', 'validades')));
+    await assertFails(getDocs(collectionGroup(anonDb, 'validades')));
+    await assertFails(getDocs(collectionGroup(inativoDb, 'validades')));
+
+    // Documento técnico rejeita imagem (exige application/pdf)
+    await assertFails(
+      setDoc(doc(operadorDb, 'cadastros', 'cad-existente-1', 'documentos', 'aso'), {
+        tipo: 'aso',
+        nomeArquivo: 'aso.jpg',
+        mimeType: 'image/jpeg',
+        tamanhoBytes: 256,
+        conteudoBase64: 'JVBERi0xLjQK',
+        criadoEm: serverTimestamp(),
+        atualizadoEm: serverTimestamp(),
+      })
+    );
+
+    // Admin pode excluir documento técnico e validade; operador não pode
+    await assertFails(deleteDoc(doc(operadorDb, 'cadastros', 'cad-existente-1', 'validades', 'pgr')));
+    await assertSucceeds(deleteDoc(doc(adminDb, 'cadastros', 'cad-existente-1', 'documentos', 'pgr')));
+    await assertSucceeds(deleteDoc(doc(adminDb, 'cadastros', 'cad-existente-1', 'validades', 'pgr')));
   });
 });

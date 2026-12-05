@@ -29,6 +29,17 @@ export type AdminNavSection =
   | 'auditoria'
   | 'configuracoes';
 
+export interface ValidityAlertNotification {
+  cadastroId: string;
+  cadastroNome: string;
+  tipo: string;
+  docTitulo: string;
+  status: 'vencido' | 'vence_em_breve';
+  diasAtraso?: number;
+  diasRestantes?: number;
+  validadeStr?: string;
+}
+
 interface AdminLayoutProps {
   user: PanelUserProfile;
   activeNav: AdminNavSection;
@@ -41,6 +52,8 @@ interface AdminLayoutProps {
   onGlobalSearchSubmit?: (value: string) => void;
   newCount?: number;
   recentNewItems?: ContractorRegistrationDetail[];
+  validityAlertCount?: number;
+  validityAlerts?: ValidityAlertNotification[];
   onOpenRegistration?: (id: string) => void;
   isDark: boolean;
   onToggleTheme: () => void;
@@ -63,6 +76,8 @@ export function AdminLayout({
   onGlobalSearchSubmit,
   newCount = 0,
   recentNewItems = [],
+  validityAlertCount = 0,
+  validityAlerts = [],
   onOpenRegistration,
   isDark,
   onToggleTheme,
@@ -418,83 +433,177 @@ export function AdminLayout({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Sino de notificações de novos cadastros */}
+            {/* Sino de notificações (novos cadastros e alertas de validade) */}
             <div className="relative" ref={bellRef}>
-              <button
-                type="button"
-                onClick={() => setBellOpen((prev) => !prev)}
-                aria-label={`Notificações (${newCount} novos cadastros)`}
-                aria-expanded={bellOpen}
-                className="ameta-btn-interactive relative inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Bell className="h-4 w-4" aria-hidden="true" />
-                {newCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-[6px] bg-[#229A9A] text-white text-[10px] font-bold tabular-nums flex items-center justify-center shadow-sm">
-                    {newCount > 99 ? '99+' : newCount}
-                  </span>
-                )}
-              </button>
+              {(() => {
+                const totalNotifications = newCount + validityAlertCount;
+                const hasExpiredAlerts = validityAlerts.some((a) => a.status === 'vencido');
+                const badgeColor = hasExpiredAlerts
+                  ? 'bg-red-600 text-white'
+                  : validityAlertCount > 0
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-[#229A9A] text-white';
 
-              {bellOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-card)] shadow-[var(--shadow-elevated)] overflow-hidden z-40">
-                  <div className="px-4 py-3 border-b border-[var(--border-default)] flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[var(--text-primary)]">
-                      Novos cadastros
-                    </span>
-                    <span className="text-[11px] font-semibold text-[#229A9A] tabular-nums">
-                      {newCount} pendente(s)
-                    </span>
-                  </div>
-                  {recentNewItems.length === 0 ? (
-                    <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">
-                      Nenhum cadastro novo no momento.
-                    </div>
-                  ) : (
-                    <ul className="divide-y divide-[var(--border-default)] max-h-72 overflow-y-auto">
-                      {recentNewItems.slice(0, 5).map((item) => (
-                        <li key={item.id}>
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setBellOpen((prev) => !prev)}
+                      aria-label={`Notificações (${totalNotifications} alertas)`}
+                      aria-expanded={bellOpen}
+                      className="ameta-btn-interactive relative inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <Bell className="h-4 w-4" aria-hidden="true" />
+                      {totalNotifications > 0 && (
+                        <span
+                          className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-[6px] ${badgeColor} text-[10px] font-bold tabular-nums flex items-center justify-center shadow-sm`}
+                        >
+                          {totalNotifications > 99 ? '99+' : totalNotifications}
+                        </span>
+                      )}
+                    </button>
+
+                    {bellOpen && (
+                      <div className="absolute right-0 mt-2 w-84 sm:w-96 rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-card)] shadow-[var(--shadow-elevated)] overflow-hidden z-40">
+                        <div className="px-4 py-3 border-b border-[var(--border-default)] flex items-center justify-between">
+                          <span className="text-xs font-semibold text-[var(--text-primary)]">
+                            Notificações e Alertas
+                          </span>
+                          <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                            {totalNotifications} item(ns)
+                          </span>
+                        </div>
+
+                        <div className="max-h-80 overflow-y-auto divide-y divide-[var(--border-default)]">
+                          {/* Alertas de documentos vencidos ou a vencer */}
+                          {validityAlerts.length > 0 && (
+                            <div className="p-2 space-y-1 bg-[var(--surface-subtle)]/50">
+                              <p className="px-2 pt-1 text-[10.5px] font-bold tracking-wide uppercase text-[var(--text-muted)]">
+                                Validade de Documentos ({validityAlertCount})
+                              </p>
+                              {validityAlerts.slice(0, 6).map((alert, idx) => {
+                                const isVencido = alert.status === 'vencido';
+                                return (
+                                  <button
+                                    key={`val-alert-${alert.cadastroId}-${alert.tipo}-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setBellOpen(false);
+                                      if (onOpenRegistration) {
+                                        onOpenRegistration(alert.cadastroId);
+                                      } else {
+                                        onNavigate(
+                                          `/admin/cadastros?ver=${encodeURIComponent(alert.cadastroId)}`
+                                        );
+                                      }
+                                    }}
+                                    className="w-full p-2.5 rounded-[8px] text-left hover:bg-[var(--surface-hover)] transition-colors flex items-start gap-2.5"
+                                  >
+                                    <span
+                                      className={`mt-0.5 inline-flex h-2 w-2 rounded-full shrink-0 ${
+                                        isVencido ? 'bg-red-500' : 'bg-amber-500'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                        {alert.docTitulo} —{' '}
+                                        <span
+                                          className={
+                                            isVencido
+                                              ? 'text-red-600 dark:text-red-400 font-bold'
+                                              : 'text-amber-600 dark:text-amber-400 font-bold'
+                                          }
+                                        >
+                                          {isVencido
+                                            ? `Vencido há ${alert.diasAtraso === 0 ? 'hoje' : `${alert.diasAtraso}d`}`
+                                            : `Vence em ${alert.diasRestantes === 0 ? 'hoje' : `${alert.diasRestantes}d`}`}
+                                        </span>
+                                      </p>
+                                      <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                                        Prestador: {alert.cadastroNome}
+                                      </p>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Novos cadastros recebidos */}
+                          {recentNewItems.length > 0 && (
+                            <div className="p-2 space-y-1">
+                              <p className="px-2 pt-1 text-[10.5px] font-bold tracking-wide uppercase text-[var(--text-muted)]">
+                                Novos Cadastros ({newCount})
+                              </p>
+                              {recentNewItems.slice(0, 5).map((item) => (
+                                <button
+                                  key={`new-reg-${item.id}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setBellOpen(false);
+                                    if (onOpenRegistration) {
+                                      onOpenRegistration(item.id);
+                                    } else {
+                                      onNavigate(
+                                        `/admin/cadastros?ver=${encodeURIComponent(item.id)}`
+                                      );
+                                    }
+                                  }}
+                                  className="w-full p-2.5 rounded-[8px] text-left hover:bg-[var(--surface-hover)] transition-colors flex items-start justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                      {item.fullName}
+                                    </p>
+                                    <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                                      {item.role}
+                                    </p>
+                                  </div>
+                                  <span className="text-[10.5px] text-[var(--text-muted)] tabular-nums shrink-0">
+                                    {formatDateBR(item.registrationDate)}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {totalNotifications === 0 && (
+                            <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
+                              Tudo em dia! Sem alertas ou novos cadastros pendentes.
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="px-3 py-2 border-t border-[var(--border-default)] bg-[var(--surface-subtle)] flex items-center justify-between gap-2">
                           <button
                             type="button"
                             onClick={() => {
                               setBellOpen(false);
-                              if (onOpenRegistration) {
-                                onOpenRegistration(item.id);
-                              } else {
-                                onNavigate(`/admin/cadastros?ver=${encodeURIComponent(item.id)}`);
-                              }
+                              onNavigate('/admin/cadastros?status=Novo');
                             }}
-                            className="w-full px-4 py-3 text-left hover:bg-[var(--surface-hover)] transition-colors flex items-start justify-between gap-2"
+                            className="h-8 px-2.5 rounded-[6px] text-xs font-semibold text-[var(--brand-royal)] dark:text-[#8fa2ff] hover:bg-[var(--surface-card)] transition-colors"
                           >
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                                {item.fullName}
-                              </p>
-                              <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                                {item.role}
-                              </p>
-                            </div>
-                            <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
-                              {formatDateBR(item.registrationDate)}
-                            </span>
+                            Ver novos
                           </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <div className="px-3 py-2 border-t border-[var(--border-default)] bg-[var(--surface-subtle)]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBellOpen(false);
-                        onNavigate('/admin/cadastros?status=Novo');
-                      }}
-                      className="w-full h-9 rounded-[8px] text-xs font-semibold text-[var(--brand-royal)] dark:text-[#8fa2ff] hover:bg-[var(--surface-card)] transition-colors"
-                    >
-                      Ver todos os cadastros novos
-                    </button>
-                  </div>
-                </div>
-              )}
+                          {validityAlertCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBellOpen(false);
+                                onNavigate('/admin/cadastros?documentos=vencidos');
+                              }}
+                              className="h-8 px-2.5 rounded-[6px] text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-[var(--surface-card)] transition-colors"
+                            >
+                              Ver vencidos ({validityAlertCount})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             <ThemeToggle isDark={isDark} onToggle={onToggleTheme} />

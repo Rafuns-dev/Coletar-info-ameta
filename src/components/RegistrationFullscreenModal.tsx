@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Controller, useForm } from 'react-hook-form';
 import {
   deleteCadastroDocumento,
@@ -32,10 +33,12 @@ import {
   subscribeToAuditoriaByCadastro,
   subscribeToDocumentosByCadastro,
   subscribeToTermosByCadastro,
+  subscribeToValidadesByCadastro,
   updateCadastroFull,
   updateCadastroNotes,
   updateCadastroStatus,
   upsertCadastroDocumento,
+  type DocumentValidadeRecord,
 } from '../services/firestoreService.ts';
 import {
   MARITAL_STATUS_OPTIONS,
@@ -65,11 +68,19 @@ import { exportDiscountTermToDocx } from '../utils/discountTermDocx.ts';
 import { exportDiscountTermToPdf } from '../utils/discountTermPdf.ts';
 import {
   buildAttachmentDataUrl,
+  COORDINATOR_DOCUMENT_SLOTS,
   downloadAttachmentFile,
   formatBytesLabel,
   prepareAttachmentFile,
   REGISTRATION_DOCUMENT_SLOTS,
 } from '../utils/documentUpload.ts';
+import {
+  calculateDocumentValidityStatus,
+  formatValidityDisplayLabel,
+  isValidValidityDateInput,
+  parseDateOnly,
+  DOCUMENT_VALIDITY_MONTHS,
+} from '../shared/documentValidity.ts';
 import {
   exportRegistrationToPdf,
   formatRegistrationAsText,
@@ -196,6 +207,18 @@ export function RegistrationFullscreenModal({
   const [uploadingDocType, setUploadingDocType] = useState<RegistrationDocumentType | null>(null);
   const [deletingDocType, setDeletingDocType] = useState<RegistrationDocumentType | null>(null);
   const [previewDoc, setPreviewDoc] = useState<RegistrationDocumentAttachment | null>(null);
+  const [coordinatorDocsOpen, setCoordinatorDocsOpen] = useState(false);
+  const [validades, setValidades] = useState<DocumentValidadeRecord[]>([]);
+  const [loadingValidades, setLoadingValidades] = useState(true);
+  const [coordinatorUploadModal, setCoordinatorUploadModal] = useState<{
+    slot: (typeof COORDINATOR_DOCUMENT_SLOTS)[number];
+    docItem?: RegistrationDocumentAttachment;
+    valItem?: DocumentValidadeRecord;
+  } | null>(null);
+  const [coordinatorModalFile, setCoordinatorModalFile] = useState<File | null>(null);
+  const [coordinatorModalValidity, setCoordinatorModalValidity] = useState<string>('');
+  const [coordinatorModalError, setCoordinatorModalError] = useState<string | null>(null);
+  const [coordinatorModalSubmitting, setCoordinatorModalSubmitting] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [loadingTerms, setLoadingTerms] = useState(true);
   const [redownloadingKey, setRedownloadingKey] = useState<string | null>(null);
@@ -293,6 +316,18 @@ export function RegistrationFullscreenModal({
       }
     );
 
+    setLoadingValidades(true);
+    const unsubValidades = subscribeToValidadesByCadastro(
+      registrationId,
+      (valList) => {
+        setValidades(valList);
+        setLoadingValidades(false);
+      },
+      () => {
+        setLoadingValidades(false);
+      }
+    );
+
     let unsubAuditoria = () => {};
     if (currentUser.role === 'admin') {
       unsubAuditoria = subscribeToAuditoriaByCadastro(
@@ -309,6 +344,7 @@ export function RegistrationFullscreenModal({
     return () => {
       unsubTermos();
       unsubDocumentos();
+      unsubValidades();
       unsubAuditoria();
     };
   }, [registrationId, currentUser.role]);
@@ -316,6 +352,10 @@ export function RegistrationFullscreenModal({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (coordinatorUploadModal) {
+          setCoordinatorUploadModal(null);
+          return;
+        }
         if (previewDoc) {
           setPreviewDoc(null);
           return;
@@ -336,7 +376,7 @@ export function RegistrationFullscreenModal({
       const tag = target?.tagName?.toLowerCase();
       const isTyping =
         tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable;
-      if (isTyping || isEditing || termModalOpen) return;
+      if (isTyping || isEditing || termModalOpen || coordinatorUploadModal) return;
 
       if (e.key === 'ArrowLeft' && prevId) {
         e.preventDefault();
@@ -349,7 +389,7 @@ export function RegistrationFullscreenModal({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, prevId, nextId, onSelectId, isEditing, confirmDeleteOpen, termModalOpen, previewDoc]);
+  }, [onClose, prevId, nextId, onSelectId, isEditing, confirmDeleteOpen, termModalOpen, previewDoc, coordinatorUploadModal]);
 
   const handleUploadAttachment = async (
     tipo: RegistrationDocumentType,
@@ -374,6 +414,77 @@ export function RegistrationFullscreenModal({
       );
     } finally {
       setUploadingDocType((curr) => (curr === tipo ? null : curr));
+    }
+  };
+
+  const handleOpenCoordinatorUploadModal = (
+    slot: (typeof COORDINATOR_DOCUMENT_SLOTS)[number],
+    docItem?: RegistrationDocumentAttachment,
+    valItem?: DocumentValidadeRecord
+  ) => {
+    setCoordinatorUploadModal({ slot, docItem, valItem });
+    setCoordinatorModalFile(null);
+    setCoordinatorModalValidity(valItem?.validade || '');
+    setCoordinatorModalError(null);
+  };
+
+  const handleCloseCoordinatorUploadModal = () => {
+    if (coordinatorModalSubmitting) return;
+    setCoordinatorUploadModal(null);
+    setCoordinatorModalFile(null);
+    setCoordinatorModalValidity('');
+    setCoordinatorModalError(null);
+  };
+
+  const handleSubmitCoordinatorModal = async () => {
+    if (!coordinatorUploadModal || !record) return;
+    const { slot, docItem, valItem } = coordinatorUploadModal;
+    const isCTPS = slot.type === 'ctps';
+
+    if (!coordinatorModalFile) {
+      setCoordinatorModalError('Selecione um arquivo PDF para enviar.');
+      return;
+    }
+
+    if (!isCTPS) {
+      if (!coordinatorModalValidity.trim()) {
+        setCoordinatorModalError('Informe a data de validade do documento.');
+        return;
+      }
+      if (!isValidValidityDateInput(coordinatorModalValidity)) {
+        setCoordinatorModalError(
+          `Data de validade inválida. Informe uma data válida entre 2000 e ${new Date().getUTCFullYear() + 10}.`
+        );
+        return;
+      }
+    }
+
+    setCoordinatorModalSubmitting(true);
+    setCoordinatorModalError(null);
+
+    try {
+      const prepared = await prepareAttachmentFile(coordinatorModalFile, slot.type);
+      await upsertCadastroDocumento({
+        cadastroId: record.id,
+        attachment: prepared,
+        validityDate: isCTPS ? null : coordinatorModalValidity.trim(),
+        alreadyExists: Boolean(docItem),
+        valAlreadyExists: Boolean(valItem),
+        actor: currentUser,
+      });
+
+      showToast(
+        docItem
+          ? `${slot.title} atualizado com sucesso.`
+          : `${slot.title} anexado com sucesso.`
+      );
+      handleCloseCoordinatorUploadModal();
+    } catch (err) {
+      const msg = extractFriendlyFirestoreMessage(err, 'Erro ao enviar documento.');
+      setCoordinatorModalError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setCoordinatorModalSubmitting(false);
     }
   };
 
@@ -545,7 +656,8 @@ export function RegistrationFullscreenModal({
 
   const isAdmin = currentUser.role === 'admin';
 
-  return (
+  const content = (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -1270,32 +1382,34 @@ export function RegistrationFullscreenModal({
                                 </>
                               )}
 
-                              <label
-                                htmlFor={inputId}
-                                className={`inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer transition-colors ${
-                                  isUploading ? 'opacity-60 pointer-events-none' : ''
-                                }`}
-                              >
-                                {isUploading ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                                )}
-                                <span>{docItem ? 'Substituir' : 'Anexar'}</span>
-                              </label>
+                              <div className="relative inline-flex">
+                                <label
+                                  htmlFor={inputId}
+                                  className={`inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer transition-colors ${
+                                    isUploading ? 'opacity-60 pointer-events-none' : ''
+                                  }`}
+                                >
+                                  {isUploading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                  <span>{docItem ? 'Substituir' : 'Anexar'}</span>
+                                </label>
 
-                              <input
-                                id={inputId}
-                                type="file"
-                                accept={slot.accept}
-                                disabled={isUploading || isDeletingDoc}
-                                className="sr-only"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0] ?? null;
-                                  e.target.value = '';
-                                  void handleUploadAttachment(slot.type, file, Boolean(docItem));
-                                }}
-                              />
+                                <input
+                                  id={inputId}
+                                  type="file"
+                                  accept={slot.accept}
+                                  disabled={isUploading || isDeletingDoc}
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0] ?? null;
+                                    e.target.value = '';
+                                    void handleUploadAttachment(slot.type, file, Boolean(docItem));
+                                  }}
+                                />
+                              </div>
 
                               {docItem && isAdmin && (
                                 <button
@@ -1319,6 +1433,211 @@ export function RegistrationFullscreenModal({
                       })}
                     </div>
                   )}
+                </section>
+
+                {/* Documentos do colaborador (10 documentos técnicos, recolhido por padrão) */}
+                <section className="bg-[var(--surface-card)] border border-[var(--border-default)] rounded-[12px] overflow-hidden shadow-[var(--shadow-card)]">
+                  {(() => {
+                    const stats = COORDINATOR_DOCUMENT_SLOTS.reduce(
+                      (acc, slot) => {
+                        const docItem = attachments.find((a) => a.tipo === slot.type);
+                        if (!docItem) {
+                          acc.pendentes++;
+                          return acc;
+                        }
+                        acc.enviados++;
+                        if (slot.type === 'ctps') {
+                          acc.indeterminado++;
+                          return acc;
+                        }
+                        const valItem = validades.find((v) => v.tipo === slot.type);
+                        const info = calculateDocumentValidityStatus(slot.type, valItem?.validade);
+                        if (info.status === 'vencido') {
+                          acc.vencidos++;
+                        } else if (info.status === 'vence_em_breve') {
+                          acc.aVencer++;
+                        } else if (info.status === 'em_dia') {
+                          acc.emDia++;
+                        }
+                        return acc;
+                      },
+                      { enviados: 0, pendentes: 0, vencidos: 0, aVencer: 0, emDia: 0, indeterminado: 0 }
+                    );
+
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setCoordinatorDocsOpen((prev) => !prev)}
+                        className="w-full px-5 py-3.5 border-b border-[var(--border-default)] bg-[var(--surface-subtle)] flex flex-wrap items-center justify-between gap-2 text-left hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <Paperclip className="h-4 w-4 text-[#229A9A] shrink-0" aria-hidden="true" />
+                          <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                            Documentos do colaborador
+                          </h2>
+                          <span className="text-[11px] font-medium text-[var(--text-muted)] tabular-nums shrink-0">
+                            {stats.enviados} de {COORDINATOR_DOCUMENT_SLOTS.length} enviados
+                          </span>
+                          {stats.vencidos > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-red-500/40 bg-red-500/15 text-[10.5px] font-bold text-red-700 dark:text-red-300 tabular-nums">
+                              {stats.vencidos} vencido(s)
+                            </span>
+                          )}
+                          {stats.aVencer > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-amber-500/40 bg-amber-500/20 text-[10.5px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                              {stats.aVencer} a vencer
+                            </span>
+                          )}
+                          {stats.emDia > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[10.5px] font-semibold text-[var(--status-success)] tabular-nums">
+                              {stats.emDia} em dia
+                            </span>
+                          )}
+                        </div>
+                        <ChevronDown
+                          className={`h-4 w-4 text-[var(--text-muted)] transition-transform duration-200 shrink-0 ${
+                            coordinatorDocsOpen ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    );
+                  })()}
+
+                  {coordinatorDocsOpen &&
+                    (loadingAttachments || loadingValidades ? (
+                      <div className="p-5 text-xs text-[var(--text-muted)] flex items-center gap-2">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span>Carregando documentos e validades do colaborador...</span>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-[var(--border-default)]">
+                        {COORDINATOR_DOCUMENT_SLOTS.map((slot) => {
+                          const docItem = attachments.find((a) => a.tipo === slot.type);
+                          const valItem = validades.find((v) => v.tipo === slot.type);
+                          const isDeletingDoc = deletingDocType === slot.type;
+                          const valStatus = calculateDocumentValidityStatus(slot.type, valItem?.validade);
+
+                          return (
+                            <div
+                              key={slot.type}
+                              className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <span className="inline-flex h-11 w-11 items-center justify-center rounded-[8px] bg-[#EEF1FC] dark:bg-[#1F2E85]/25 text-[#1F2E85] dark:text-[#8fa2ff] shrink-0">
+                                  <FileText className="h-5 w-5" aria-hidden="true" />
+                                </span>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                                      {slot.title}
+                                    </span>
+
+                                    {!docItem ? (
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--surface-subtle)] text-[10.5px] font-medium text-[var(--text-muted)]">
+                                        Pendente (PDF)
+                                      </span>
+                                    ) : slot.type === 'ctps' ? (
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-slate-400/30 bg-slate-500/10 text-slate-700 dark:text-slate-300 text-[10.5px] font-semibold">
+                                        Validade indeterminada
+                                      </span>
+                                    ) : valItem?.validade ? (
+                                      valStatus.status === 'vencido' ? (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300 text-[10.5px] font-bold">
+                                          Vencido há {valStatus.diasAtraso === 0 ? 'hoje' : `${valStatus.diasAtraso} dia(s)`} ({formatDateBR(valItem.validade)})
+                                        </span>
+                                      ) : valStatus.status === 'vence_em_breve' ? (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-amber-500/40 bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10.5px] font-bold">
+                                          Vence em {valStatus.diasRestantes === 0 ? 'hoje' : `${valStatus.diasRestantes} dia(s)`} ({formatDateBR(valItem.validade)})
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[10.5px] font-semibold text-[var(--status-success)]">
+                                          Em dia (válido até {formatDateBR(valItem.validade)})
+                                        </span>
+                                      )
+                                    ) : (
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10.5px] font-semibold">
+                                        Validade não informada
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {docItem ? (
+                                    <p
+                                      className="mt-0.5 text-xs text-[var(--text-secondary)] truncate"
+                                      title={docItem.nomeArquivo}
+                                    >
+                                      {docItem.nomeArquivo} ·{' '}
+                                      <span className="tabular-nums">
+                                        {formatBytesLabel(docItem.tamanhoBytes)}
+                                      </span>{' '}
+                                      · {formatDateTimeBR(docItem.atualizadoEm)}
+                                    </p>
+                                  ) : (
+                                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                                      {slot.description}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {docItem && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewDoc(docItem)}
+                                      className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                                    >
+                                      <Eye className="h-3.5 w-3.5 text-[#229A9A]" aria-hidden="true" />
+                                      <span>Visualizar</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        downloadAttachmentFile(docItem);
+                                        showToast(`Download de ${slot.title} iniciado.`);
+                                      }}
+                                      className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                                    >
+                                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>Baixar</span>
+                                    </button>
+                                  </>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenCoordinatorUploadModal(slot, docItem, valItem)}
+                                  className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                                >
+                                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{docItem ? 'Substituir' : 'Enviar'}</span>
+                                </button>
+
+                                {docItem && isAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={isDeletingDoc}
+                                    onClick={() => void handleDeleteAttachment(docItem)}
+                                    title={`Excluir ${slot.title}`}
+                                    aria-label={`Excluir ${slot.title}`}
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--status-error-border)] bg-[var(--surface-card)] text-[var(--status-error)] hover:bg-[var(--status-error-bg)] disabled:opacity-50 transition-colors"
+                                  >
+                                    {isDeletingDoc ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
                 </section>
               </div>
 
@@ -1576,6 +1895,7 @@ export function RegistrationFullscreenModal({
           </div>
         )}
       </div>
+    </div>
 
       {termModalOpen && record && (
         <DiscountTermModal
@@ -1652,6 +1972,7 @@ export function RegistrationFullscreenModal({
                   className="font-display text-sm font-bold text-[var(--text-primary)] truncate"
                 >
                   {REGISTRATION_DOCUMENT_SLOTS.find((s) => s.type === previewDoc.tipo)?.title ||
+                    COORDINATOR_DOCUMENT_SLOTS.find((s) => s.type === previewDoc.tipo)?.title ||
                     previewDoc.tipo}{' '}
                   — {previewDoc.nomeArquivo}
                 </h2>
@@ -1697,6 +2018,188 @@ export function RegistrationFullscreenModal({
           </div>
         </div>
       )}
-    </div>
+
+      {/* Modal de envio / substituição de documentos do colaborador com controle de validade */}
+      {coordinatorUploadModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="coord-upload-modal-title"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-[1px]"
+        >
+          <div className="animate-modal-expand w-full max-w-lg bg-[var(--surface-card)] border border-[var(--border-default)] rounded-[12px] p-6 shadow-[var(--shadow-elevated)] space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--border-default)] pb-3.5">
+              <div>
+                <h2
+                  id="coord-upload-modal-title"
+                  className="font-display text-base font-bold text-[var(--text-primary)]"
+                >
+                  {coordinatorUploadModal.docItem ? 'Substituir' : 'Enviar'} {coordinatorUploadModal.slot.title}
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  {coordinatorUploadModal.slot.description}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={coordinatorModalSubmitting}
+                onClick={handleCloseCoordinatorUploadModal}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {coordinatorModalError && (
+              <div className="rounded-[8px] border border-[var(--status-error-border)] bg-[var(--status-error-bg)] p-3 text-xs text-[var(--status-error)] leading-relaxed">
+                {coordinatorModalError}
+              </div>
+            )}
+
+            {/* Arquivo PDF */}
+            <div>
+              <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
+                Arquivo (somente PDF) *
+              </label>
+              <div className="flex items-center gap-3">
+                <label className="relative inline-flex h-10 items-center gap-2 px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] hover:bg-[var(--surface-hover)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer transition-colors shrink-0">
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{coordinatorModalFile ? 'Trocar arquivo' : 'Selecionar PDF'}</span>
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setCoordinatorModalFile(f);
+                      setCoordinatorModalError(null);
+                    }}
+                  />
+                </label>
+                <span className="text-xs text-[var(--text-secondary)] truncate">
+                  {coordinatorModalFile
+                    ? `${coordinatorModalFile.name} (${formatBytesLabel(coordinatorModalFile.size)})`
+                    : coordinatorUploadModal.docItem
+                      ? `Atual: ${coordinatorUploadModal.docItem.nomeArquivo}`
+                      : 'Nenhum arquivo selecionado'}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Tamanho máximo permitido: 650 KB.
+              </p>
+            </div>
+
+            {/* Campo de validade */}
+            {coordinatorUploadModal.slot.type === 'ctps' ? (
+              <div className="rounded-[10px] border border-blue-500/20 bg-blue-500/10 p-3.5 text-xs text-blue-700 dark:text-blue-300">
+                <p className="font-semibold">Validade Indeterminada</p>
+                <p className="mt-0.5 text-[11.5px] opacity-90">
+                  A CTPS (Carteira de Trabalho) não possui prazo de validade (indeterminado).
+                </p>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="coord-modal-validity-date"
+                    className="text-xs font-semibold text-[var(--text-primary)]"
+                  >
+                    Data de validade *
+                  </label>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Prazo padrão: {DOCUMENT_VALIDITY_MONTHS[coordinatorUploadModal.slot.type] === 24 ? '2 anos' : '1 ano'}
+                  </span>
+                </div>
+
+                <input
+                  id="coord-modal-validity-date"
+                  type="date"
+                  value={coordinatorModalValidity}
+                  onChange={(e) => {
+                    setCoordinatorModalValidity(e.target.value);
+                    setCoordinatorModalError(null);
+                  }}
+                  className="w-full h-11 px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-royal)] focus:ring-2 focus:ring-[var(--brand-royal)]/15 tabular-nums"
+                />
+
+                {/* Avisos suaves de data */}
+                {(() => {
+                  if (!coordinatorModalValidity || !/^\d{4}-\d{2}-\d{2}$/.test(coordinatorModalValidity)) {
+                    return null;
+                  }
+                  const info = calculateDocumentValidityStatus(
+                    coordinatorUploadModal.slot.type,
+                    coordinatorModalValidity
+                  );
+                  const standardMonths = DOCUMENT_VALIDITY_MONTHS[coordinatorUploadModal.slot.type] || 12;
+                  const parsed = parseDateOnly(coordinatorModalValidity);
+                  const now = new Date();
+                  const limitDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + standardMonths, now.getUTCDate()));
+
+                  const isPast = info.status === 'vencido';
+                  const isAboveStandard = parsed ? parsed > limitDate : false;
+
+                  return (
+                    <div className="mt-2 space-y-1">
+                      {isPast && (
+                        <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                          <span>⚠️</span>
+                          <span>Este documento já está vencido.</span>
+                        </p>
+                      )}
+                      {!isPast && isAboveStandard && (
+                        <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
+                          <span>ℹ️</span>
+                          <span>Acima do prazo padrão de {standardMonths} meses.</span>
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-[var(--border-default)] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={coordinatorModalSubmitting}
+                onClick={handleCloseCoordinatorUploadModal}
+                className="h-10 px-4 rounded-[10px] border border-[var(--border-default)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={
+                  coordinatorModalSubmitting ||
+                  !coordinatorModalFile ||
+                  (coordinatorUploadModal.slot.type !== 'ctps' && !coordinatorModalValidity.trim())
+                }
+                onClick={() => void handleSubmitCoordinatorModal()}
+                className="ameta-btn-interactive inline-flex h-10 items-center gap-2 px-5 rounded-[10px] bg-[#1F2E85] hover:bg-[#2536A8] text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {coordinatorModalSubmitting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>Enviando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Confirmar e Enviar</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
+
+  if (typeof document === 'undefined') {
+    return content;
+  }
+
+  return createPortal(content, document.body);
 }

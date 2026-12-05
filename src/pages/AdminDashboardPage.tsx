@@ -1,4 +1,6 @@
 import {
+  AlertCircle,
+  AlertTriangle,
   ArrowRight,
   Bell,
   CheckCircle2,
@@ -29,7 +31,11 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AdminLayout, type AdminNavSection } from '../components/AdminLayout.tsx';
+import {
+  AdminLayout,
+  type AdminNavSection,
+  type ValidityAlertNotification,
+} from '../components/AdminLayout.tsx';
 import { AnimatedCounter } from '../components/AnimatedCounter.tsx';
 import { DiscountTermModal } from '../components/DiscountTermModal.tsx';
 import { RegistrationFullscreenModal } from '../components/RegistrationFullscreenModal.tsx';
@@ -41,9 +47,11 @@ import {
   recordTermRedownloadAudit,
   subscribeToAllAuditoria,
   subscribeToAllTermos,
+  subscribeToAllValidades,
   subscribeToCadastros,
   updateCadastroStatus,
   type CadastroCursor,
+  type DocumentValidadeRecord,
 } from '../services/firestoreService.ts';
 import {
   MARITAL_STATUS_OPTIONS,
@@ -70,6 +78,8 @@ import {
 } from '../shared/validators.ts';
 import { exportDiscountTermToDocx } from '../utils/discountTermDocx.ts';
 import { exportDiscountTermToPdf } from '../utils/discountTermPdf.ts';
+import { calculateDocumentValidityStatus } from '../shared/documentValidity.ts';
+import { COORDINATOR_DOCUMENT_SLOTS } from '../utils/documentUpload.ts';
 import {
   exportFilteredListToPdf,
   exportRegistrationToPdf,
@@ -104,6 +114,7 @@ interface FilterState {
   birthPlace: string;
   nationality: string;
   unseenOnly: boolean;
+  documentValidityFilter: 'ALL' | 'a_vencer' | 'vencidos';
   sort: SortOption;
   page: number;
   viewId: string | null;
@@ -137,6 +148,10 @@ function readStateFromUrl(): FilterState {
     ? (sortRaw as SortOption)
     : 'registrationDate:desc';
 
+  const docValParam = params.get('documentos');
+  const documentValidityFilter: 'ALL' | 'a_vencer' | 'vencidos' =
+    docValParam === 'a_vencer' || docValParam === 'vencidos' ? docValParam : 'ALL';
+
   return {
     search: params.get('q') || '',
     roles,
@@ -147,6 +162,7 @@ function readStateFromUrl(): FilterState {
     birthPlace: params.get('birthPlace') || '',
     nationality: params.get('nationality') || '',
     unseenOnly: params.get('unseenOnly') === '1',
+    documentValidityFilter,
     sort,
     page: Math.max(1, Number(params.get('page') || 1) || 1),
     viewId: params.get('ver') || null,
@@ -165,6 +181,7 @@ function writeStateToUrl(state: FilterState, enabled: boolean): void {
   if (state.birthPlace.trim()) params.set('birthPlace', state.birthPlace.trim());
   if (state.nationality.trim()) params.set('nationality', state.nationality.trim());
   if (state.unseenOnly) params.set('unseenOnly', '1');
+  if (state.documentValidityFilter !== 'ALL') params.set('documentos', state.documentValidityFilter);
   if (state.sort !== 'registrationDate:desc') params.set('sort', state.sort);
   if (state.page > 1) params.set('page', String(state.page));
   if (state.viewId) params.set('ver', state.viewId);
@@ -234,6 +251,66 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
+function RegistrationValidityBadge({
+  validades,
+}: {
+  validades?: Array<{ tipo: string; validade?: string | null }>;
+}) {
+  if (!validades || validades.length === 0) {
+    return null;
+  }
+
+  let hasVencido = false;
+  let vencidoCount = 0;
+  let hasAVencer = false;
+  let aVencerCount = 0;
+
+  for (const v of validades) {
+    const info = calculateDocumentValidityStatus(v.tipo, v.validade);
+    if (info.status === 'vencido') {
+      hasVencido = true;
+      vencidoCount++;
+    } else if (info.status === 'vence_em_breve') {
+      hasAVencer = true;
+      aVencerCount++;
+    }
+  }
+
+  if (hasVencido) {
+    return (
+      <span
+        title={`${vencidoCount} documento(s) vencido(s)`}
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] border border-red-500/40 bg-red-500/15 text-[10.5px] font-bold text-red-700 dark:text-red-300 tabular-nums shrink-0"
+      >
+        <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>Doc. vencido</span>
+      </span>
+    );
+  }
+
+  if (hasAVencer) {
+    return (
+      <span
+        title={`${aVencerCount} documento(s) a vencer nos próximos 30 dias`}
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] border border-amber-500/40 bg-amber-500/20 text-[10.5px] font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0"
+      >
+        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>Doc. a vencer</span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      title="Todos os documentos técnicos enviados estão em dia"
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] border border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[10.5px] font-medium text-[var(--status-success)] shrink-0"
+    >
+      <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>Em dia</span>
+    </span>
+  );
+}
+
 export function AdminDashboardPage({
   user,
   activeSection,
@@ -259,6 +336,9 @@ export function AdminDashboardPage({
   const [nationality, setNationality] = useState(initialState.nationality);
   const [debouncedNationality, setDebouncedNationality] = useState(initialState.nationality);
   const [unseenOnly, setUnseenOnly] = useState(initialState.unseenOnly);
+  const [documentValidityFilter, setDocumentValidityFilter] = useState<
+    'ALL' | 'a_vencer' | 'vencidos'
+  >(initialState.documentValidityFilter);
   const [sort, setSort] = useState<SortOption>(initialState.sort);
   const [page, setPage] = useState(initialState.page);
   const [fullscreenId, setFullscreenId] = useState<string | null>(initialState.viewId);
@@ -270,6 +350,7 @@ export function AdminDashboardPage({
       st.roles.length > 0 ||
         st.maritalStatus !== 'ALL' ||
         st.status !== 'ALL' ||
+        st.documentValidityFilter !== 'ALL' ||
         st.dateFrom ||
         st.dateTo ||
         st.birthPlace ||
@@ -333,6 +414,9 @@ export function AdminDashboardPage({
     if (activeSection === 'cadastros') {
       const next = readStateFromUrl();
       if (next.status !== 'ALL') setStatusFilter(next.status);
+      if (next.documentValidityFilter !== 'ALL') {
+        setDocumentValidityFilter(next.documentValidityFilter);
+      }
       if (next.search) {
         setSearch(next.search);
         setDebouncedSearch(next.search);
@@ -376,6 +460,7 @@ export function AdminDashboardPage({
         birthPlace: debouncedBirthPlace,
         nationality: debouncedNationality,
         unseenOnly,
+        documentValidityFilter,
         sort,
         page,
         viewId: fullscreenId,
@@ -393,6 +478,7 @@ export function AdminDashboardPage({
     debouncedBirthPlace,
     debouncedNationality,
     unseenOnly,
+    documentValidityFilter,
     sort,
     page,
     fullscreenId,
@@ -462,6 +548,81 @@ export function AdminDashboardPage({
     );
     return () => unsubscribe();
   }, [activeSection, user.role]);
+
+  // Metadados de validade de documentos técnicos (subcoleção validades)
+  const [allValidades, setAllValidades] = useState<
+    Array<DocumentValidadeRecord & { cadastroId: string }>
+  >([]);
+  const [loadingValidades, setLoadingValidades] = useState(false);
+
+  useEffect(() => {
+    setLoadingValidades(true);
+    const unsubscribe = subscribeToAllValidades(
+      (items) => {
+        setAllValidades(items);
+        setLoadingValidades(false);
+      },
+      () => {
+        setLoadingValidades(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const validadesByCadastroId = useMemo(() => {
+    const map: Record<string, Array<DocumentValidadeRecord & { cadastroId: string }>> = {};
+    for (const v of allValidades) {
+      if (!v.cadastroId) continue;
+      if (!map[v.cadastroId]) {
+        map[v.cadastroId] = [];
+      }
+      map[v.cadastroId].push(v);
+    }
+    return map;
+  }, [allValidades]);
+
+  const validityAlerts = useMemo<ValidityAlertNotification[]>(() => {
+    const alerts: ValidityAlertNotification[] = [];
+    const recordsMap = new Map(allRecords.map((r) => [r.id, r]));
+
+    for (const item of allValidades) {
+      if (!item.cadastroId) continue;
+      const reg = recordsMap.get(item.cadastroId);
+      const info = calculateDocumentValidityStatus(item.tipo, item.validade);
+      if (info.status === 'vencido' || info.status === 'vence_em_breve') {
+        const slot = COORDINATOR_DOCUMENT_SLOTS.find((s) => s.type === item.tipo);
+        alerts.push({
+          cadastroId: item.cadastroId,
+          cadastroNome: reg?.fullName || 'Colaborador',
+          tipo: item.tipo,
+          docTitulo: slot?.title || item.tipo.toUpperCase(),
+          status: info.status,
+          diasAtraso: info.diasAtraso,
+          diasRestantes: info.diasRestantes,
+          validadeStr: item.validade || undefined,
+        });
+      }
+    }
+
+    return alerts.sort((a, b) => {
+      if (a.status === 'vencido' && b.status !== 'vencido') return -1;
+      if (a.status !== 'vencido' && b.status === 'vencido') return 1;
+      if (a.status === 'vencido' && b.status === 'vencido') {
+        return (b.diasAtraso || 0) - (a.diasAtraso || 0);
+      }
+      return (a.diasRestantes || 0) - (b.diasRestantes || 0);
+    });
+  }, [allValidades, allRecords]);
+
+  const totalVencidos = useMemo(
+    () => validityAlerts.filter((a) => a.status === 'vencido').length,
+    [validityAlerts]
+  );
+
+  const totalAVencer = useMemo(
+    () => validityAlerts.filter((a) => a.status === 'vence_em_breve').length,
+    [validityAlerts]
+  );
 
   const newStatusCount = useMemo(
     () => allRecords.filter((item) => item.status === 'Novo').length,
@@ -544,6 +705,8 @@ export function AdminDashboardPage({
         nationality: debouncedNationality,
         unseenOnly,
         sort,
+        documentValidityFilter,
+        validadesByCadastroId,
       }),
     [
       allRecords,
@@ -557,11 +720,14 @@ export function AdminDashboardPage({
       debouncedNationality,
       unseenOnly,
       sort,
+      documentValidityFilter,
+      validadesByCadastroId,
     ]
   );
 
   const canUseFirestoreCursor =
     activeSection === 'cadastros' &&
+    documentValidityFilter === 'ALL' &&
     !debouncedSearch.trim() &&
     !dateFrom &&
     !dateTo &&
@@ -847,6 +1013,7 @@ export function AdminDashboardPage({
     setNationality('');
     setDebouncedNationality('');
     setUnseenOnly(false);
+    setDocumentValidityFilter('ALL');
     setSort('registrationDate:desc');
     setPage(1);
     setSelectedIds([]);
@@ -944,6 +1111,20 @@ export function AdminDashboardPage({
       label: 'Apenas não vistos',
       onRemove: () => {
         setUnseenOnly(false);
+        setPage(1);
+      },
+    });
+  }
+
+  if (documentValidityFilter !== 'ALL') {
+    activeFilterChips.push({
+      key: 'documentValidity',
+      label:
+        documentValidityFilter === 'vencidos'
+          ? 'Documentos: Vencidos'
+          : 'Documentos: A vencer (≤ 30 dias)',
+      onRemove: () => {
+        setDocumentValidityFilter('ALL');
         setPage(1);
       },
     });
@@ -1154,6 +1335,8 @@ export function AdminDashboardPage({
       }}
       newCount={newStatusCount}
       recentNewItems={recentNewItems}
+      validityAlertCount={validityAlerts.length}
+      validityAlerts={validityAlerts}
       onOpenRegistration={(id) => openFullscreen(id)}
       isDark={isDark}
       onToggleTheme={onToggleTheme}
@@ -1200,6 +1383,73 @@ export function AdminDashboardPage({
       {/* ==================== SEÇÃO: INÍCIO (DASHBOARD) ==================== */}
       {activeSection === 'inicio' && (
         <div className="space-y-6">
+          {/* Banner de alerta de validade de documentos do colaborador */}
+          {(totalVencidos > 0 || totalAVencer > 0) && (
+            <div
+              role="alert"
+              className={`rounded-[12px] p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-toast-in ${
+                totalVencidos > 0
+                  ? 'border-red-500/40 bg-red-500/10 text-red-950 dark:text-red-100'
+                  : 'border-amber-500/40 bg-amber-500/10 text-amber-950 dark:text-amber-100'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                {totalVencidos > 0 ? (
+                  <AlertCircle
+                    className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <AlertTriangle
+                    className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                )}
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                    {totalVencidos > 0
+                      ? `${totalVencidos} documento(s) do colaborador vencido(s)`
+                      : `${totalAVencer} documento(s) do colaborador a vencer em até 30 dias`}
+                  </h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    {totalVencidos > 0 && totalAVencer > 0
+                      ? `Há ${totalVencidos} documento(s) vencido(s) e ${totalAVencer} a vencer nos próximos 30 dias. Revise a documentação técnica da equipe.`
+                      : totalVencidos > 0
+                        ? `Há ${totalVencidos} documento(s) técnico(s) com prazo expirado que necessitam de renovação imediata.`
+                        : `Há ${totalAVencer} documento(s) técnico(s) que expiram dentro dos próximos 30 dias.`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {totalVencidos > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocumentValidityFilter('vencidos');
+                      setPage(1);
+                      onNavigate('/admin/cadastros?documentos=vencidos');
+                    }}
+                    className="ameta-btn-interactive inline-flex h-9 items-center px-3.5 rounded-[8px] bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm"
+                  >
+                    Ver documentos vencidos
+                  </button>
+                )}
+                {totalAVencer > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocumentValidityFilter('a_vencer');
+                      setPage(1);
+                      onNavigate('/admin/cadastros?documentos=a_vencer');
+                    }}
+                    className="ameta-btn-interactive inline-flex h-9 items-center px-3.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-xs font-semibold text-[var(--text-primary)] shadow-sm"
+                  >
+                    Ver a vencer (≤ 30 dias)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {/* 5 KPI Cards animados */}
           <section
             aria-label="Indicadores principais"
@@ -1694,7 +1944,7 @@ export function AdminDashboardPage({
               <div className="pt-4 border-t border-[var(--border-default)] space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
                   {/* Seleção múltipla de Função */}
-                  <div className="lg:col-span-4 relative" ref={roleMenuRef}>
+                  <div className="lg:col-span-3 relative" ref={roleMenuRef}>
                     <span className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                       Função
                     </span>
@@ -1740,7 +1990,7 @@ export function AdminDashboardPage({
                     )}
                   </div>
 
-                  <div className="lg:col-span-3">
+                  <div className="lg:col-span-2">
                     <label
                       htmlFor="filter-marital-status"
                       className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
@@ -1765,7 +2015,7 @@ export function AdminDashboardPage({
                     </select>
                   </div>
 
-                  <div className="lg:col-span-3">
+                  <div className="lg:col-span-2">
                     <label
                       htmlFor="filter-status"
                       className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
@@ -1787,6 +2037,30 @@ export function AdminDashboardPage({
                           {st}
                         </option>
                       ))}
+                    </select>
+                  </div>
+
+                  <div className="lg:col-span-3">
+                    <label
+                      htmlFor="filter-doc-validity"
+                      className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                    >
+                      Situação dos Documentos
+                    </label>
+                    <select
+                      id="filter-doc-validity"
+                      value={documentValidityFilter}
+                      onChange={(e) => {
+                        setDocumentValidityFilter(
+                          e.target.value as 'ALL' | 'a_vencer' | 'vencidos'
+                        );
+                        setPage(1);
+                      }}
+                      className="w-full h-10 px-3 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="ALL">Todos os documentos</option>
+                      <option value="a_vencer">Com documentos a vencer (≤ 30 dias)</option>
+                      <option value="vencidos">Com documentos vencidos</option>
                     </select>
                   </div>
 
@@ -2102,20 +2376,25 @@ export function AdminDashboardPage({
                             />
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => openFullscreen(item.id)}
-                              className={`text-left hover:text-[var(--brand-royal)] dark:hover:text-[#8fa2ff] hover:underline text-[var(--text-primary)] ${
-                                isUnseen ? 'font-bold' : 'font-medium'
-                              }`}
-                            >
-                              {item.fullName}
-                            </button>
-                            {isUnseen && (
-                              <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[#229A9A] text-white text-[10px] font-bold">
-                                Novo
-                              </span>
-                            )}
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openFullscreen(item.id)}
+                                className={`text-left hover:text-[var(--brand-royal)] dark:hover:text-[#8fa2ff] hover:underline text-[var(--text-primary)] ${
+                                  isUnseen ? 'font-bold' : 'font-medium'
+                                }`}
+                              >
+                                {item.fullName}
+                              </button>
+                              {isUnseen && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[#229A9A] text-white text-[10px] font-bold">
+                                  Novo
+                                </span>
+                              )}
+                              <RegistrationValidityBadge
+                                validades={validadesByCadastroId[item.id]}
+                              />
+                            </div>
                           </td>
                           <td className="py-3 px-3 text-[var(--text-secondary)] whitespace-nowrap">
                             {item.role}
@@ -2299,11 +2578,16 @@ export function AdminDashboardPage({
                               </span>
                             </span>
                           </label>
-                          {isUnseen && (
-                            <span className="px-2 py-0.5 rounded-[6px] bg-[#229A9A] text-white text-[10.5px] font-bold shrink-0">
-                              Novo
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <RegistrationValidityBadge
+                              validades={validadesByCadastroId[item.id]}
+                            />
+                            {isUnseen && (
+                              <span className="px-2 py-0.5 rounded-[6px] bg-[#229A9A] text-white text-[10.5px] font-bold shrink-0">
+                                Novo
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">

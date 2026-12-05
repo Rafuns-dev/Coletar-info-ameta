@@ -404,12 +404,26 @@
     },
     "DocumentoAnexo": {
       "title": "Documento Anexado do Prestador",
-      "description": "Anexo opcional de documento (RG, CNH ou Certificado MEI) vinculado a um cadastro.",
+      "description": "Anexo de documento (RG, CNH, Certificado MEI ou documentos técnicos em PDF do colaborador) vinculado a um cadastro.",
       "type": "object",
       "properties": {
         "tipo": {
           "type": "string",
-          "enum": ["rg", "cnh", "certificado_mei"]
+          "enum": [
+            "rg",
+            "cnh",
+            "certificado_mei",
+            "pgr",
+            "pcmso",
+            "ficha_epi",
+            "ctps",
+            "integracao",
+            "nr10",
+            "os",
+            "nr7",
+            "nr35",
+            "aso"
+          ]
         },
         "nomeArquivo": {
           "type": "string",
@@ -443,6 +457,52 @@
         "mimeType",
         "tamanhoBytes",
         "conteudoBase64",
+        "criadoEm",
+        "atualizadoEm"
+      ]
+    },
+    "DocumentoValidade": {
+      "title": "Validade de Documento Técnico",
+      "description": "Metadados leves de controle de validade dos 10 documentos técnicos do colaborador.",
+      "type": "object",
+      "properties": {
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "pgr",
+            "pcmso",
+            "ficha_epi",
+            "ctps",
+            "integracao",
+            "nr10",
+            "os",
+            "nr7",
+            "nr35",
+            "aso"
+          ]
+        },
+        "validade": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "nomeArquivo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "criadoEm": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "atualizadoEm": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tipo",
+        "validade",
+        "nomeArquivo",
         "criadoEm",
         "atualizadoEm"
       ]
@@ -493,7 +553,13 @@
       "schema": {
         "$ref": "#/entities/DocumentoAnexo"
       },
-      "description": "Subcoleção de anexos opcionais (rg, cnh, certificado_mei) vinculados ao cadastro."
+      "description": "Subcoleção de anexos (públicos e documentos técnicos do colaborador) vinculados ao cadastro."
+    },
+    "/cadastros/{cadastroId}/validades/{valTipo}": {
+      "schema": {
+        "$ref": "#/entities/DocumentoValidade"
+      },
+      "description": "Subcoleção leve de validades dos documentos técnicos do colaborador para alertas sem baixar os PDFs."
     },
     "/termos/{termoId}": {
       "schema": {

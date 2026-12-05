@@ -1,3 +1,4 @@
+import { calculateDocumentValidityStatus } from './documentValidity.ts';
 import type { ContractorRegistrationDetail } from './schema.ts';
 import { onlyDigits } from './validators.ts';
 
@@ -19,6 +20,8 @@ export interface FilterCriteria {
   nationality?: string;
   unseenOnly?: boolean;
   sort?: SortOption;
+  documentValidityFilter?: 'ALL' | 'a_vencer' | 'vencidos';
+  validadesByCadastroId?: Record<string, Array<{ tipo: string; validade?: string | null }>>;
 }
 
 export function normalizeSearchText(value: string): string {
@@ -81,6 +84,23 @@ export function filterAndSortRegistrations(
 
     if (criteria.unseenOnly && item.viewed) {
       return false;
+    }
+
+    if (criteria.documentValidityFilter && criteria.documentValidityFilter !== 'ALL') {
+      const userValidades = criteria.validadesByCadastroId?.[item.id] || [];
+      if (criteria.documentValidityFilter === 'vencidos') {
+        const hasVencido = userValidades.some((v) => {
+          const info = calculateDocumentValidityStatus(v.tipo, v.validade);
+          return info.status === 'vencido';
+        });
+        if (!hasVencido) return false;
+      } else if (criteria.documentValidityFilter === 'a_vencer') {
+        const hasAVencer = userValidades.some((v) => {
+          const info = calculateDocumentValidityStatus(v.tipo, v.validade);
+          return info.status === 'vence_em_breve';
+        });
+        if (!hasAVencer) return false;
+      }
     }
 
     if (searchNorm) {

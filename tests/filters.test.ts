@@ -147,3 +147,41 @@ test('filtros por busca (com/sem máscara), múltiplas funções, status, natura
   assert.equal(sortedByName[0].id, 'reg-b');
   assert.equal(sortedByName[1].id, 'reg-a');
 });
+
+test('filtro documentValidityFilter seleciona apenas cadastros com documentos vencidos ou a vencer', () => {
+  // Simular validades: reg-a tem documento vencido, reg-b tem documento a vencer
+  const validadesMap = {
+    'reg-a': [
+      { tipo: 'pgr', validade: '2020-01-01' }, // vencido
+      { tipo: 'ctps', validade: null }, // indeterminado
+    ],
+    'reg-b': [
+      // documento a vencer (daqui a 10 dias)
+      {
+        tipo: 'pcmso',
+        validade: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      },
+    ],
+  };
+
+  const vencidos = filterAndSortRegistrations(sampleRecords, {
+    documentValidityFilter: 'vencidos',
+    validadesByCadastroId: validadesMap,
+  });
+  assert.equal(vencidos.length, 1);
+  assert.equal(vencidos[0].id, 'reg-a');
+
+  const aVencer = filterAndSortRegistrations(sampleRecords, {
+    documentValidityFilter: 'a_vencer',
+    validadesByCadastroId: validadesMap,
+  });
+  assert.equal(aVencer.length, 1);
+  assert.equal(aVencer[0].id, 'reg-b');
+
+  const todos = filterAndSortRegistrations(sampleRecords, {
+    documentValidityFilter: 'ALL',
+    validadesByCadastroId: validadesMap,
+  });
+  assert.equal(todos.length, 2);
+});
+

@@ -3,6 +3,7 @@ import { sendPasswordResetEmail, type User } from 'firebase/auth';
 import {
   addDoc,
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getCountFromServer,
@@ -55,6 +56,7 @@ import {
   type FilterCriteria,
   type SortOption,
 } from '../shared/searchFilters.ts';
+import { COORDINATOR_DOCUMENT_TYPES } from '../utils/documentUpload.ts';
 import {
   formatCEP,
   formatCNPJ,
@@ -1091,10 +1093,11 @@ export async function deleteCadastroWithCascade(
   const path = `cadastros/${cadastroId}`;
   try {
     const cadastroRef = doc(db, 'cadastros', cadastroId);
-    const [cadastroSnap, termosSnap, docsSnap] = await Promise.all([
+    const [cadastroSnap, termosSnap, docsSnap, validadesSnap] = await Promise.all([
       getDoc(cadastroRef),
       getDocs(query(collection(db, 'termos'), where('cadastroId', '==', cadastroId))),
       getDocs(collection(db, 'cadastros', cadastroId, 'documentos')),
+      getDocs(collection(db, 'cadastros', cadastroId, 'validades')),
     ]);
 
     const batch = writeBatch(db);
@@ -1103,6 +1106,9 @@ export async function deleteCadastroWithCascade(
     }
     for (const anexoDoc of docsSnap.docs) {
       batch.delete(anexoDoc.ref);
+    }
+    for (const valDoc of validadesSnap.docs) {
+      batch.delete(valDoc.ref);
     }
 
     if (cadastroSnap.exists()) {
@@ -1133,7 +1139,77 @@ export async function deleteCadastroWithCascade(
   }
 }
 
-// ==================== DOCUMENTOS OPCIONAIS ANEXADOS (RG, CNH, MEI) ====================
+// ==================== DOCUMENTOS E VALIDADES ====================
+
+export interface DocumentValidadeRecord {
+  tipo: RegistrationDocumentType;
+  validade: string | null;
+  nomeArquivo: string;
+  criadoEm: string;
+  atualizadoEm: string;
+}
+
+function mapValidadeDoc(id: string, data: Record<string, unknown>): DocumentValidadeRecord {
+  return {
+    tipo: (data.tipo as RegistrationDocumentType) || (id as RegistrationDocumentType),
+    validade: typeof data.validade === 'string' ? data.validade : null,
+    nomeArquivo: String(data.nomeArquivo || ''),
+    criadoEm: toIsoString(data.criadoEm),
+    atualizadoEm: toIsoString(data.atualizadoEm ?? data.criadoEm),
+  };
+}
+
+export function subscribeToValidadesByCadastro(
+  cadastroId: string,
+  onData: (items: DocumentValidadeRecord[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  const path = `cadastros/${cadastroId}/validades`;
+  const q = collection(db, 'cadastros', cadastroId, 'validades');
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(snapshot.docs.map((d) => mapValidadeDoc(d.id, d.data())));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeToAllValidades(
+  onData: (items: Array<DocumentValidadeRecord & { cadastroId: string }>) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  const path = 'validades (collectionGroup)';
+  const q = query(collectionGroup(db, 'validades'));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => {
+        const cadastroId = d.ref.parent.parent ? d.ref.parent.parent.id : '';
+        return {
+          ...mapValidadeDoc(d.id, d.data()),
+          cadastroId,
+        };
+      });
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
 
 export function subscribeToDocumentosByCadastro(
   cadastroId: string,
@@ -1161,33 +1237,52 @@ export function subscribeToDocumentosByCadastro(
 export async function upsertCadastroDocumento(params: {
   cadastroId: string;
   attachment: RegistrationDocumentAttachmentInput;
+  validityDate?: string | null;
   alreadyExists: boolean;
+  valAlreadyExists?: boolean;
   actor: PanelUserProfile;
 }): Promise<void> {
   const parsed = registrationDocumentAttachmentSchema.parse(params.attachment);
   const path = `cadastros/${params.cadastroId}/documentos/${parsed.tipo}`;
   const docRef = doc(db, 'cadastros', params.cadastroId, 'documentos', parsed.tipo);
+  const valRef = doc(db, 'cadastros', params.cadastroId, 'validades', parsed.tipo);
+
+  const isCoordinatorDoc = (COORDINATOR_DOCUMENT_TYPES as readonly string[]).includes(parsed.tipo);
+  const finalValidade = isCoordinatorDoc ? (parsed.tipo === 'ctps' ? null : (params.validityDate ?? null)) : undefined;
+  const valExists = params.valAlreadyExists ?? params.alreadyExists;
 
   try {
-    if (params.alreadyExists) {
-      await updateDoc(docRef, {
-        nomeArquivo: parsed.nomeArquivo,
-        mimeType: parsed.mimeType,
-        tamanhoBytes: parsed.tamanhoBytes,
-        conteudoBase64: parsed.conteudoBase64,
-        atualizadoEm: serverTimestamp(),
-      });
-    } else {
-      await setDoc(docRef, {
+    const batch = writeBatch(db);
+
+    batch.set(
+      docRef,
+      {
         tipo: parsed.tipo,
         nomeArquivo: parsed.nomeArquivo,
         mimeType: parsed.mimeType,
         tamanhoBytes: parsed.tamanhoBytes,
         conteudoBase64: parsed.conteudoBase64,
-        criadoEm: serverTimestamp(),
         atualizadoEm: serverTimestamp(),
-      });
+        ...(!params.alreadyExists ? { criadoEm: serverTimestamp() } : {}),
+      },
+      { merge: true }
+    );
+
+    if (isCoordinatorDoc) {
+      batch.set(
+        valRef,
+        {
+          tipo: parsed.tipo,
+          validade: finalValidade,
+          nomeArquivo: parsed.nomeArquivo,
+          atualizadoEm: serverTimestamp(),
+          ...(!valExists ? { criadoEm: serverTimestamp() } : {}),
+        },
+        { merge: true }
+      );
     }
+
+    await batch.commit();
 
     await recordAuditLog({
       acao: 'ANEXOU_DOCUMENTO',
@@ -1196,7 +1291,7 @@ export async function upsertCadastroDocumento(params: {
       cadastroId: params.cadastroId,
       actor: params.actor,
       detalhes: {
-        resumo: `${params.alreadyExists ? 'Substituiu' : 'Anexou'} documento (${parsed.tipo}): ${parsed.nomeArquivo}`,
+        resumo: `${params.alreadyExists ? 'Substituiu' : 'Anexou'} documento (${parsed.tipo}): ${parsed.nomeArquivo}${finalValidade ? ` (Validade: ${finalValidade})` : ''}`,
       },
     });
   } catch (error) {
@@ -1216,7 +1311,13 @@ export async function deleteCadastroDocumento(params: {
 }): Promise<void> {
   const path = `cadastros/${params.cadastroId}/documentos/${params.tipo}`;
   try {
-    await deleteDoc(doc(db, 'cadastros', params.cadastroId, 'documentos', params.tipo));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'cadastros', params.cadastroId, 'documentos', params.tipo));
+    if ((COORDINATOR_DOCUMENT_TYPES as readonly string[]).includes(params.tipo)) {
+      batch.delete(doc(db, 'cadastros', params.cadastroId, 'validades', params.tipo));
+    }
+    await batch.commit();
+
     await recordAuditLog({
       acao: 'EXCLUIU_DOCUMENTO',
       entidade: 'cadastros',
