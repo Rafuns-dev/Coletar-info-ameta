@@ -86,6 +86,17 @@ test('registrationDocumentAttachmentSchema valida anexos corretos e rejeita tipo
   });
   assert.equal(invalidMime.success, false);
 
+  const maxPdfBytes = new Uint8Array(700 * 1024);
+  const maxPdfBase64 = uint8ArrayToBase64(maxPdfBytes);
+  const atLimit = registrationDocumentAttachmentSchema.safeParse({
+    tipo: 'pgr',
+    nomeArquivo: 'pgr-700kb.pdf',
+    mimeType: 'application/pdf',
+    tamanhoBytes: maxPdfBytes.byteLength,
+    conteudoBase64: maxPdfBase64,
+  });
+  assert.equal(atLimit.success, true);
+
   const oversized = registrationDocumentAttachmentSchema.safeParse({
     tipo: 'cnh',
     nomeArquivo: 'cnh.pdf',

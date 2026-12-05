@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addMonthsToDateString,
   calculateDocumentValidityStatus,
+  calculateValidityFromIssueDate,
   DIAS_ALERTA_VENCIMENTO,
   DOCUMENT_VALIDITY_MONTHS,
   isValidValidityDateInput,
@@ -72,4 +74,16 @@ test('isValidValidityDateInput valida formatos YYYY-MM-DD e limites de ano', () 
   assert.equal(isValidValidityDateInput('2050-01-01'), false); // muito no futuro
   assert.equal(isValidValidityDateInput('2026-02-30'), false); // data inválida no calendário
   assert.equal(isValidValidityDateInput('invalid'), false);
+});
+
+test('calculateValidityFromIssueDate calcula 1 ano ou 2 anos a partir da data informada', () => {
+  assert.equal(calculateValidityFromIssueDate('pgr', '2026-03-10'), '2027-03-10');
+  assert.equal(calculateValidityFromIssueDate('aso', '2025-12-05'), '2026-12-05');
+  assert.equal(calculateValidityFromIssueDate('nr10', '2026-03-10'), '2028-03-10');
+  assert.equal(calculateValidityFromIssueDate('nr35', '2026-01-15'), '2028-01-15');
+  assert.equal(calculateValidityFromIssueDate('ctps', '2026-03-10'), null);
+
+  // Ano bissexto: 29/02/2024 + 12 meses = 28/02/2025 (sem estourar para março)
+  assert.equal(addMonthsToDateString('2024-02-29', 12), '2025-02-28');
+  assert.equal(addMonthsToDateString('2024-02-29', 24), '2026-02-28');
 });

@@ -440,7 +440,7 @@
         "conteudoBase64": {
           "type": "string",
           "minLength": 4,
-          "maxLength": 950000
+          "maxLength": 960000
         },
         "criadoEm": {
           "type": "string",

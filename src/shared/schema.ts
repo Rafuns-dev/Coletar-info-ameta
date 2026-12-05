@@ -195,8 +195,8 @@ export const DOCUMENT_MIME_TYPES = [
 ] as const;
 export type RegistrationDocumentMimeType = (typeof DOCUMENT_MIME_TYPES)[number];
 
-export const MAX_REGISTRATION_DOCUMENT_BYTES = 700_000;
-export const MAX_REGISTRATION_DOCUMENT_BASE64_LENGTH = 950_000;
+export const MAX_REGISTRATION_DOCUMENT_BYTES = 700 * 1024;
+export const MAX_REGISTRATION_DOCUMENT_BASE64_LENGTH = 960_000;
 
 export const registrationDocumentAttachmentSchema = z.object({
   tipo: z.enum(REGISTRATION_DOCUMENT_TYPES),

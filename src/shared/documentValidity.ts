@@ -68,6 +68,32 @@ export function isValidValidityDateInput(dateStr: string): boolean {
   return parseDateOnly(dateStr) !== null;
 }
 
+export function addMonthsToDateString(dateStr: string, months: number): string | null {
+  const parsed = parseDateOnly(dateStr);
+  if (!parsed) return null;
+
+  const year = parsed.getUTCFullYear();
+  const monthIndex = parsed.getUTCMonth();
+  const day = parsed.getUTCDate();
+
+  const totalMonths = year * 12 + monthIndex + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, maxDay);
+
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function calculateValidityFromIssueDate(
+  tipo: string,
+  issueDateStr: string
+): string | null {
+  const months = DOCUMENT_VALIDITY_MONTHS[tipo];
+  if (months == null) return null;
+  return addMonthsToDateString(issueDateStr, months);
+}
+
 export function calculateDocumentValidityStatus(
   tipo: string,
   validadeStr?: string | null,

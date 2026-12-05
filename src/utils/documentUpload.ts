@@ -62,7 +62,7 @@ export const COORDINATOR_DOCUMENT_SLOTS: readonly DocumentUploadSlotConfig[] = [
   { type: 'aso', title: 'ASO', description: 'Atestado de Saúde Ocupacional (PDF)', accept: '.pdf' },
 ] as const;
 
-export const MAX_PDF_UPLOAD_BYTES = 650 * 1024;
+export const MAX_PDF_UPLOAD_BYTES = 700 * 1024;
 const TARGET_IMAGE_BYTES = 520 * 1024;
 const MAX_IMAGE_DIMENSION = 1600;
 

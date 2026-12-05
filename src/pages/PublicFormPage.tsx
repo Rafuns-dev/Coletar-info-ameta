@@ -1004,7 +1004,7 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                                   Selecionar arquivo
                                 </span>
                                 <span className="text-[10.5px] text-[#7F7F7F]">
-                                  PDF até 650 KB ou foto
+                                  PDF até 700 KB ou foto
                                 </span>
                               </>
                             )}

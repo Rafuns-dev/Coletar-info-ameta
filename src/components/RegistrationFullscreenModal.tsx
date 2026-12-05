@@ -75,7 +75,9 @@ import {
   REGISTRATION_DOCUMENT_SLOTS,
 } from '../utils/documentUpload.ts';
 import {
+  addMonthsToDateString,
   calculateDocumentValidityStatus,
+  calculateValidityFromIssueDate,
   formatValidityDisplayLabel,
   isValidValidityDateInput,
   parseDateOnly,
@@ -216,6 +218,7 @@ export function RegistrationFullscreenModal({
     valItem?: DocumentValidadeRecord;
   } | null>(null);
   const [coordinatorModalFile, setCoordinatorModalFile] = useState<File | null>(null);
+  const [coordinatorModalIssueDate, setCoordinatorModalIssueDate] = useState<string>('');
   const [coordinatorModalValidity, setCoordinatorModalValidity] = useState<string>('');
   const [coordinatorModalError, setCoordinatorModalError] = useState<string | null>(null);
   const [coordinatorModalSubmitting, setCoordinatorModalSubmitting] = useState(false);
@@ -424,7 +427,8 @@ export function RegistrationFullscreenModal({
   ) => {
     setCoordinatorUploadModal({ slot, docItem, valItem });
     setCoordinatorModalFile(null);
-    setCoordinatorModalValidity(valItem?.validade || '');
+    setCoordinatorModalIssueDate('');
+    setCoordinatorModalValidity('');
     setCoordinatorModalError(null);
   };
 
@@ -432,6 +436,7 @@ export function RegistrationFullscreenModal({
     if (coordinatorModalSubmitting) return;
     setCoordinatorUploadModal(null);
     setCoordinatorModalFile(null);
+    setCoordinatorModalIssueDate('');
     setCoordinatorModalValidity('');
     setCoordinatorModalError(null);
   };
@@ -2085,7 +2090,7 @@ export function RegistrationFullscreenModal({
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                Tamanho máximo permitido: 650 KB.
+                Tamanho máximo permitido: 700 KB.
               </p>
             </div>
 
@@ -2098,29 +2103,77 @@ export function RegistrationFullscreenModal({
                 </p>
               </div>
             ) : (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label
-                    htmlFor="coord-modal-validity-date"
-                    className="text-xs font-semibold text-[var(--text-primary)]"
-                  >
-                    Data de validade *
-                  </label>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    Prazo padrão: {DOCUMENT_VALIDITY_MONTHS[coordinatorUploadModal.slot.type] === 24 ? '2 anos' : '1 ano'}
-                  </span>
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5 gap-2">
+                      <label
+                        htmlFor="coord-modal-issue-date"
+                        className="text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        Data do documento
+                      </label>
+                      <span className="text-[11px] text-[#229A9A] font-medium whitespace-nowrap">
+                        +{DOCUMENT_VALIDITY_MONTHS[coordinatorUploadModal.slot.type] === 24 ? '2 anos' : '1 ano'}
+                      </span>
+                    </div>
+                    <input
+                      id="coord-modal-issue-date"
+                      type="date"
+                      value={coordinatorModalIssueDate}
+                      onChange={(e) => {
+                        const nextIssue = e.target.value;
+                        setCoordinatorModalIssueDate(nextIssue);
+                        setCoordinatorModalError(null);
+                        if (!nextIssue) {
+                          return;
+                        }
+                        const computed = calculateValidityFromIssueDate(
+                          coordinatorUploadModal.slot.type,
+                          nextIssue
+                        );
+                        if (computed) {
+                          setCoordinatorModalValidity(computed);
+                        }
+                      }}
+                      className="w-full h-11 px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-royal)] focus:ring-2 focus:ring-[var(--brand-royal)]/15 tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5 gap-2">
+                      <label
+                        htmlFor="coord-modal-validity-date"
+                        className="text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        Data de validade *
+                      </label>
+                      <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                        Prazo padrão: {DOCUMENT_VALIDITY_MONTHS[coordinatorUploadModal.slot.type] === 24 ? '2 anos' : '1 ano'}
+                      </span>
+                    </div>
+                    <input
+                      id="coord-modal-validity-date"
+                      type="date"
+                      value={coordinatorModalValidity}
+                      onChange={(e) => {
+                        setCoordinatorModalValidity(e.target.value);
+                        setCoordinatorModalError(null);
+                      }}
+                      className="w-full h-11 px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-royal)] focus:ring-2 focus:ring-[var(--brand-royal)]/15 tabular-nums"
+                    />
+                  </div>
                 </div>
 
-                <input
-                  id="coord-modal-validity-date"
-                  type="date"
-                  value={coordinatorModalValidity}
-                  onChange={(e) => {
-                    setCoordinatorModalValidity(e.target.value);
-                    setCoordinatorModalError(null);
-                  }}
-                  className="w-full h-11 px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-royal)] focus:ring-2 focus:ring-[var(--brand-royal)]/15 tabular-nums"
-                />
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Informe a data do documento para calcular automaticamente {DOCUMENT_VALIDITY_MONTHS[coordinatorUploadModal.slot.type] === 24 ? '2 anos' : '1 ano'} a partir dela, ou ajuste a data de validade diretamente.
+                </p>
+
+                {coordinatorUploadModal.valItem?.validade && (
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Validade atual registrada: <strong>{formatDateBR(coordinatorUploadModal.valItem.validade)}</strong>
+                  </p>
+                )}
 
                 {/* Avisos suaves de data */}
                 {(() => {
@@ -2133,14 +2186,37 @@ export function RegistrationFullscreenModal({
                   );
                   const standardMonths = DOCUMENT_VALIDITY_MONTHS[coordinatorUploadModal.slot.type] || 12;
                   const parsed = parseDateOnly(coordinatorModalValidity);
-                  const now = new Date();
-                  const limitDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + standardMonths, now.getUTCDate()));
+
+                  const baseDateStr =
+                    coordinatorModalIssueDate && parseDateOnly(coordinatorModalIssueDate)
+                      ? coordinatorModalIssueDate
+                      : undefined;
+                  const standardLimitStr = baseDateStr
+                    ? addMonthsToDateString(baseDateStr, standardMonths)
+                    : null;
+                  const limitDate = standardLimitStr
+                    ? parseDateOnly(standardLimitStr)
+                    : (() => {
+                        const now = new Date();
+                        return new Date(
+                          Date.UTC(
+                            now.getUTCFullYear(),
+                            now.getUTCMonth() + standardMonths,
+                            now.getUTCDate()
+                          )
+                        );
+                      })();
 
                   const isPast = info.status === 'vencido';
-                  const isAboveStandard = parsed ? parsed > limitDate : false;
+                  const isAboveStandard = parsed && limitDate ? parsed > limitDate : false;
 
                   return (
                     <div className="mt-2 space-y-1">
+                      {baseDateStr && (
+                        <p className="text-xs font-medium text-[#229A9A]">
+                          Válido até {formatDateBR(coordinatorModalValidity)} ({standardMonths === 24 ? '+2 anos' : '+1 ano'} a partir de {formatDateBR(baseDateStr)}).
+                        </p>
+                      )}
                       {isPast && (
                         <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                           <span>⚠️</span>

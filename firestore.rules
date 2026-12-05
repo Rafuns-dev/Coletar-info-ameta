@@ -234,8 +234,8 @@ service cloud.firestore {
       )
       && data.tamanhoBytes is int
       && data.tamanhoBytes >= 1
-      && data.tamanhoBytes <= 700000
-      && txt(data.conteudoBase64, 4, 950000)
+      && data.tamanhoBytes <= 716800
+      && txt(data.conteudoBase64, 4, 960000)
       && data.criadoEm is timestamp
       && data.atualizadoEm is timestamp;
     }
