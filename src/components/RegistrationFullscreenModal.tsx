@@ -71,8 +71,10 @@ import {
   COORDINATOR_DOCUMENT_SLOTS,
   downloadAttachmentFile,
   formatBytesLabel,
+  formatPdfCompressionToast,
   prepareAttachmentFile,
   REGISTRATION_DOCUMENT_SLOTS,
+  type PdfCompressionSummary,
 } from '../utils/documentUpload.ts';
 import {
   addMonthsToDateString,
@@ -207,6 +209,7 @@ export function RegistrationFullscreenModal({
   const [attachments, setAttachments] = useState<RegistrationDocumentAttachment[]>([]);
   const [loadingAttachments, setLoadingAttachments] = useState(true);
   const [uploadingDocType, setUploadingDocType] = useState<RegistrationDocumentType | null>(null);
+  const [uploadingDocProgress, setUploadingDocProgress] = useState<string | null>(null);
   const [deletingDocType, setDeletingDocType] = useState<RegistrationDocumentType | null>(null);
   const [previewDoc, setPreviewDoc] = useState<RegistrationDocumentAttachment | null>(null);
   const [coordinatorDocsOpen, setCoordinatorDocsOpen] = useState(false);
@@ -221,6 +224,7 @@ export function RegistrationFullscreenModal({
   const [coordinatorModalIssueDate, setCoordinatorModalIssueDate] = useState<string>('');
   const [coordinatorModalValidity, setCoordinatorModalValidity] = useState<string>('');
   const [coordinatorModalError, setCoordinatorModalError] = useState<string | null>(null);
+  const [coordinatorModalProgress, setCoordinatorModalProgress] = useState<string | null>(null);
   const [coordinatorModalSubmitting, setCoordinatorModalSubmitting] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [loadingTerms, setLoadingTerms] = useState(true);
@@ -401,14 +405,28 @@ export function RegistrationFullscreenModal({
   ) => {
     if (!file || !record) return;
     setUploadingDocType(tipo);
+    setUploadingDocProgress(null);
+    const compressionRef: { current: PdfCompressionSummary | null } = { current: null };
     try {
-      const prepared = await prepareAttachmentFile(file, tipo);
+      const prepared = await prepareAttachmentFile(file, tipo, {
+        onProgress: (msg) => setUploadingDocProgress(msg),
+        onCompressionComplete: (summary) => {
+          compressionRef.current = summary;
+        },
+      });
+      setUploadingDocProgress('Enviando...');
       await upsertCadastroDocumento({
         cadastroId: record.id,
         attachment: prepared,
         alreadyExists,
         actor: currentUser,
       });
+      if (compressionRef.current) {
+        showToast(
+          formatPdfCompressionToast(compressionRef.current, formatBytesLabel),
+          compressionRef.current.usedRasterization ? 'info' : 'success'
+        );
+      }
       showToast(alreadyExists ? 'Documento atualizado.' : 'Documento anexado ao cadastro.');
     } catch (err) {
       showToast(
@@ -417,6 +435,7 @@ export function RegistrationFullscreenModal({
       );
     } finally {
       setUploadingDocType((curr) => (curr === tipo ? null : curr));
+      setUploadingDocProgress(null);
     }
   };
 
@@ -430,6 +449,7 @@ export function RegistrationFullscreenModal({
     setCoordinatorModalIssueDate('');
     setCoordinatorModalValidity('');
     setCoordinatorModalError(null);
+    setCoordinatorModalProgress(null);
   };
 
   const handleCloseCoordinatorUploadModal = () => {
@@ -439,6 +459,7 @@ export function RegistrationFullscreenModal({
     setCoordinatorModalIssueDate('');
     setCoordinatorModalValidity('');
     setCoordinatorModalError(null);
+    setCoordinatorModalProgress(null);
   };
 
   const handleSubmitCoordinatorModal = async () => {
@@ -466,9 +487,17 @@ export function RegistrationFullscreenModal({
 
     setCoordinatorModalSubmitting(true);
     setCoordinatorModalError(null);
+    setCoordinatorModalProgress(null);
+    const compressionRef: { current: PdfCompressionSummary | null } = { current: null };
 
     try {
-      const prepared = await prepareAttachmentFile(coordinatorModalFile, slot.type);
+      const prepared = await prepareAttachmentFile(coordinatorModalFile, slot.type, {
+        onProgress: (msg) => setCoordinatorModalProgress(msg),
+        onCompressionComplete: (summary) => {
+          compressionRef.current = summary;
+        },
+      });
+      setCoordinatorModalProgress('Enviando...');
       await upsertCadastroDocumento({
         cadastroId: record.id,
         attachment: prepared,
@@ -478,18 +507,30 @@ export function RegistrationFullscreenModal({
         actor: currentUser,
       });
 
+      if (compressionRef.current) {
+        showToast(
+          formatPdfCompressionToast(compressionRef.current, formatBytesLabel),
+          compressionRef.current.usedRasterization ? 'info' : 'success'
+        );
+      }
       showToast(
         docItem
           ? `${slot.title} atualizado com sucesso.`
           : `${slot.title} anexado com sucesso.`
       );
-      handleCloseCoordinatorUploadModal();
+      setCoordinatorUploadModal(null);
+      setCoordinatorModalFile(null);
+      setCoordinatorModalIssueDate('');
+      setCoordinatorModalValidity('');
+      setCoordinatorModalError(null);
+      setCoordinatorModalProgress(null);
     } catch (err) {
       const msg = extractFriendlyFirestoreMessage(err, 'Erro ao enviar documento.');
       setCoordinatorModalError(msg);
       showToast(msg, 'error');
     } finally {
       setCoordinatorModalSubmitting(false);
+      setCoordinatorModalProgress(null);
     }
   };
 
@@ -1359,6 +1400,13 @@ export function RegistrationFullscreenModal({
                                     {slot.description}
                                   </p>
                                 )}
+
+                                {isUploading && (
+                                  <p className="mt-1 text-xs font-medium text-[#229A9A] flex items-center gap-1.5">
+                                    <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />
+                                    <span>{uploadingDocProgress || 'Enviando...'}</span>
+                                  </p>
+                                )}
                               </div>
                             </div>
 
@@ -1521,6 +1569,8 @@ export function RegistrationFullscreenModal({
                           const docItem = attachments.find((a) => a.tipo === slot.type);
                           const valItem = validades.find((v) => v.tipo === slot.type);
                           const isDeletingDoc = deletingDocType === slot.type;
+                          const isUploadingCoord =
+                            coordinatorModalSubmitting && coordinatorUploadModal?.slot.type === slot.type;
                           const valStatus = calculateDocumentValidityStatus(slot.type, valItem?.validade);
 
                           return (
@@ -1584,6 +1634,13 @@ export function RegistrationFullscreenModal({
                                       {slot.description}
                                     </p>
                                   )}
+
+                                  {isUploadingCoord && (
+                                    <p className="mt-1 text-xs font-medium text-[#229A9A] flex items-center gap-1.5">
+                                      <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />
+                                      <span>{coordinatorModalProgress || 'Enviando...'}</span>
+                                    </p>
+                                  )}
                                 </div>
                               </div>
 
@@ -1614,17 +1671,22 @@ export function RegistrationFullscreenModal({
 
                                 <button
                                   type="button"
+                                  disabled={isUploadingCoord || isDeletingDoc}
                                   onClick={() => handleOpenCoordinatorUploadModal(slot, docItem, valItem)}
-                                  className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors"
+                                  className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60 transition-colors"
                                 >
-                                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                                  {isUploadingCoord ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
                                   <span>{docItem ? 'Substituir' : 'Enviar'}</span>
                                 </button>
 
                                 {docItem && isAdmin && (
                                   <button
                                     type="button"
-                                    disabled={isDeletingDoc}
+                                    disabled={isDeletingDoc || isUploadingCoord}
                                     onClick={() => void handleDeleteAttachment(docItem)}
                                     title={`Excluir ${slot.title}`}
                                     aria-label={`Excluir ${slot.title}`}
@@ -2067,12 +2129,17 @@ export function RegistrationFullscreenModal({
                 Arquivo (somente PDF) *
               </label>
               <div className="flex items-center gap-3">
-                <label className="relative inline-flex h-10 items-center gap-2 px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] hover:bg-[var(--surface-hover)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer transition-colors shrink-0">
+                <label
+                  className={`relative inline-flex h-10 items-center gap-2 px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-bg)] hover:bg-[var(--surface-hover)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer transition-colors shrink-0 ${
+                    coordinatorModalSubmitting ? 'opacity-60 pointer-events-none' : ''
+                  }`}
+                >
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{coordinatorModalFile ? 'Trocar arquivo' : 'Selecionar PDF'}</span>
                   <input
                     type="file"
                     accept=".pdf,application/pdf"
+                    disabled={coordinatorModalSubmitting}
                     className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0] || null;
@@ -2089,9 +2156,16 @@ export function RegistrationFullscreenModal({
                       : 'Nenhum arquivo selecionado'}
                 </span>
               </div>
-              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                Tamanho máximo permitido: 700 KB.
-              </p>
+              {coordinatorModalSubmitting && coordinatorModalProgress ? (
+                <p className="mt-1.5 text-xs font-medium text-[#229A9A] flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  <span>{coordinatorModalProgress}</span>
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Limite final: 700 KB (PDFs maiores serão comprimidos automaticamente).
+                </p>
+              )}
             </div>
 
             {/* Campo de validade */}
@@ -2257,7 +2331,7 @@ export function RegistrationFullscreenModal({
                 {coordinatorModalSubmitting ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    <span>Enviando...</span>
+                    <span>{coordinatorModalProgress || 'Enviando...'}</span>
                   </>
                 ) : (
                   <>

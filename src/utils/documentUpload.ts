@@ -7,6 +7,13 @@ import {
   type RegistrationDocumentMimeType,
   type RegistrationDocumentType,
 } from '../shared/schema.ts';
+import {
+  compressPdfFile,
+  formatPdfCompressionToast,
+  type PdfCompressionSummary,
+} from './pdfCompress.ts';
+
+export { formatPdfCompressionToast, type PdfCompressionSummary };
 
 export interface DocumentUploadSlotConfig {
   type: RegistrationDocumentType;
@@ -187,9 +194,15 @@ async function compressImageFileToJpeg(file: File): Promise<{
   }
 }
 
+export interface PrepareAttachmentOptions {
+  onProgress?: (message: string) => void;
+  onCompressionComplete?: (summary: PdfCompressionSummary) => void;
+}
+
 export async function prepareAttachmentFile(
   file: File,
-  tipo: RegistrationDocumentType
+  tipo: RegistrationDocumentType,
+  options?: PrepareAttachmentOptions
 ): Promise<RegistrationDocumentAttachmentInput> {
   const isCoordinatorDoc = (COORDINATOR_DOCUMENT_TYPES as readonly string[]).includes(tipo);
   const resolvedMime = resolveFileMimeType(file);
@@ -209,12 +222,20 @@ export async function prepareAttachmentFile(
     if (file.size === 0) {
       throw new Error('O arquivo PDF selecionado está vazio.');
     }
-    if (file.size > MAX_PDF_UPLOAD_BYTES) {
-      throw new Error(
-        `O PDF "${finalName}" (${formatBytesLabel(file.size)}) ultrapassa o limite de ${formatBytesLabel(MAX_PDF_UPLOAD_BYTES)}. Comprima o PDF ou envie uma foto/imagem.`
-      );
+    const compressed = await compressPdfFile(
+      file,
+      MAX_PDF_UPLOAD_BYTES,
+      options?.onProgress
+    );
+    finalBytes = compressed.bytes;
+    if (compressed.wasCompressed) {
+      options?.onCompressionComplete?.({
+        originalBytes: compressed.originalBytes,
+        finalBytes: compressed.finalBytes,
+        usedStage: compressed.usedStage,
+        usedRasterization: compressed.usedRasterization,
+      });
     }
-    finalBytes = new Uint8Array(await file.arrayBuffer());
   } else {
     if (file.size === 0) {
       throw new Error('A imagem selecionada está vazia.');

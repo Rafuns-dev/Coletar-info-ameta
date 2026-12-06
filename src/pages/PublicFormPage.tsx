@@ -17,6 +17,7 @@ import {
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { AmetaLogo } from '../components/AmetaLogo.tsx';
+import { useToast } from '../components/ToastProvider.tsx';
 import { firebaseRuntimeConfig } from '../firebase.ts';
 import {
   extractFirebaseErrorDetails,
@@ -40,6 +41,7 @@ import {
 import {
   buildAttachmentDataUrl,
   formatBytesLabel,
+  formatPdfCompressionToast,
   prepareAttachmentFile,
   REGISTRATION_DOCUMENT_SLOTS,
 } from '../utils/documentUpload.ts';
@@ -93,6 +95,7 @@ function getFieldClass(hasError: boolean, isValid: boolean, extra = ''): string 
 }
 
 export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
+  const { showToast } = useToast();
   const [submitted, setSubmitted] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState('');
@@ -103,6 +106,7 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
     Partial<Record<RegistrationDocumentType, string>>
   >({});
   const [processingDocType, setProcessingDocType] = useState<RegistrationDocumentType | null>(null);
+  const [processingDocProgress, setProcessingDocProgress] = useState<string | null>(null);
 
   const {
     register,
@@ -169,8 +173,17 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
     if (!file) return;
     setAttachmentErrors((prev) => ({ ...prev, [tipo]: undefined }));
     setProcessingDocType(tipo);
+    setProcessingDocProgress(null);
     try {
-      const prepared = await prepareAttachmentFile(file, tipo);
+      const prepared = await prepareAttachmentFile(file, tipo, {
+        onProgress: (msg) => setProcessingDocProgress(msg),
+        onCompressionComplete: (summary) => {
+          showToast(
+            formatPdfCompressionToast(summary, formatBytesLabel),
+            summary.usedRasterization ? 'info' : 'success'
+          );
+        },
+      });
       setAttachments((prev) => ({ ...prev, [tipo]: prepared }));
     } catch (error) {
       const message =
@@ -180,6 +193,7 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
       setAttachmentErrors((prev) => ({ ...prev, [tipo]: message }));
     } finally {
       setProcessingDocType((curr) => (curr === tipo ? null : curr));
+      setProcessingDocProgress(null);
     }
   };
 
@@ -961,19 +975,29 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                               </div>
                             </div>
 
+                            {isProcessing && (
+                              <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#2536A8]">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                                <span>{processingDocProgress || 'Preparando arquivo...'}</span>
+                              </div>
+                            )}
+
                             <div className="flex items-center gap-2">
                               <label
                                 htmlFor={inputId}
-                                className="flex-1 inline-flex h-8 items-center justify-center gap-1.5 px-2.5 rounded-[8px] border border-[#E3E7EF] bg-white hover:bg-[#F5F7FB] text-[11.5px] font-semibold text-[#1F2E85] cursor-pointer transition-colors"
+                                className={`flex-1 inline-flex h-8 items-center justify-center gap-1.5 px-2.5 rounded-[8px] border border-[#E3E7EF] bg-white hover:bg-[#F5F7FB] text-[11.5px] font-semibold text-[#1F2E85] cursor-pointer transition-colors ${
+                                  isProcessing || isSubmitting ? 'opacity-60 pointer-events-none' : ''
+                                }`}
                               >
                                 <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>Trocar</span>
                               </label>
                               <button
                                 type="button"
+                                disabled={isProcessing || isSubmitting}
                                 onClick={() => handleRemoveAttachment(slot.type)}
                                 aria-label={`Remover ${slot.title}`}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#F5C6C6] bg-white hover:bg-[#FDF1F1] text-[#D64545] transition-colors shrink-0"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#F5C6C6] bg-white hover:bg-[#FDF1F1] text-[#D64545] disabled:opacity-50 transition-colors shrink-0"
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
@@ -982,7 +1006,9 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                         ) : (
                           <label
                             htmlFor={inputId}
-                            className="group flex flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-[#CDD4E3] bg-white hover:border-[#2536A8] hover:bg-[#F5F7FB] px-3 py-4 text-center cursor-pointer transition-colors"
+                            className={`group flex flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-[#CDD4E3] bg-white hover:border-[#2536A8] hover:bg-[#F5F7FB] px-3 py-4 text-center cursor-pointer transition-colors ${
+                              isProcessing || isSubmitting ? 'opacity-70 pointer-events-none' : ''
+                            }`}
                           >
                             {isProcessing ? (
                               <>
@@ -991,7 +1017,7 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                                   aria-hidden="true"
                                 />
                                 <span className="text-xs font-medium text-[#2536A8]">
-                                  Preparando arquivo...
+                                  {processingDocProgress || 'Preparando arquivo...'}
                                 </span>
                               </>
                             ) : (
@@ -1004,7 +1030,7 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                                   Selecionar arquivo
                                 </span>
                                 <span className="text-[10.5px] text-[#7F7F7F]">
-                                  PDF até 700 KB ou foto
+                                  PDF (compressão automática) ou foto
                                 </span>
                               </>
                             )}
