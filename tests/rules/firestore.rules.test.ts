@@ -181,6 +181,23 @@ describe('Firestore Security Rules — Ameta Prestadores', () => {
       criadoEm: serverTimestamp(),
     });
     await assertSucceeds(batch.commit());
+
+    // Cadastro público sem função (área) e sem CNPJ (campos opcionais) -> PERMITIDO apenas com chave CPF
+    const payloadSemAreaCnpj = makeValidCadastroPayload({
+      cpf: '529.982.247-25',
+      funcao: '',
+      cnpj: '',
+      cnpjDigitos: '',
+    });
+    const batchOptional = writeBatch(anonDb);
+    batchOptional.set(doc(anonDb, 'cadastros', 'cad-publico-opcional-ok'), payloadSemAreaCnpj);
+    batchOptional.set(doc(anonDb, 'cadastros_chaves', 'cpf_52998224725'), {
+      tipo: 'cpf',
+      valorDigitos: '52998224725',
+      cadastroId: 'cad-publico-opcional-ok',
+      criadoEm: serverTimestamp(),
+    });
+    await assertSucceeds(batchOptional.commit());
   });
 
   it('2. Visitante sem login com campo extra, campo faltando, função inválida ou status != "Novo" -> NEGADO', async () => {

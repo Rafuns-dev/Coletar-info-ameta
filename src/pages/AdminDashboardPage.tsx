@@ -681,7 +681,8 @@ export function AdminDashboardPage({
       counts.set(role, 0);
     }
     for (const rec of allRecords) {
-      counts.set(rec.role, (counts.get(rec.role) || 0) + 1);
+      const label = rec.role.trim() || 'Não informada';
+      counts.set(label, (counts.get(label) || 0) + 1);
     }
     const entries = Array.from(counts.entries()).map(([role, count]) => ({
       role,
@@ -1352,8 +1353,8 @@ export function AdminDashboardPage({
           <div className="flex items-center gap-2.5 text-sm text-[var(--text-primary)]">
             <Bell className="h-4 w-4 text-[#229A9A] shrink-0" aria-hidden="true" />
             <span>
-              Novo cadastro recebido: <strong>{newArrivalToast.fullName}</strong> (
-              {newArrivalToast.role})
+              Novo cadastro recebido: <strong>{newArrivalToast.fullName}</strong>
+              {newArrivalToast.role ? ` (${newArrivalToast.role})` : ''}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -1810,7 +1811,7 @@ export function AdminDashboardPage({
                             )}
                           </div>
                           <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
-                            {item.role} · CPF{' '}
+                            {item.role ? `${item.role} · ` : ''}CPF{' '}
                             <span className="font-mono tabular-nums">
                               {maskCPFForList(item.cpf)}
                             </span>
@@ -2397,7 +2398,7 @@ export function AdminDashboardPage({
                             </div>
                           </td>
                           <td className="py-3 px-3 text-[var(--text-secondary)] whitespace-nowrap">
-                            {item.role}
+                            {item.role || <span className="text-[var(--text-muted)]">—</span>}
                           </td>
                           <td className="py-3 px-3 tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
                             {formatDateBR(item.registrationDate)}
@@ -2574,7 +2575,7 @@ export function AdminDashboardPage({
                                 {item.fullName}
                               </span>
                               <span className="block text-xs text-[#229A9A] font-medium">
-                                {item.role}
+                                {item.role || 'Função não informada'}
                               </span>
                             </span>
                           </label>
@@ -3175,7 +3176,7 @@ export function AdminDashboardPage({
                         {rec.fullName}
                       </p>
                       <p className="text-xs text-[var(--text-secondary)] font-mono tabular-nums">
-                        CNPJ: {rec.cnpj}
+                        CNPJ: {rec.cnpj || 'Não informado'}
                       </p>
                     </div>
                     <span className="text-xs font-semibold text-[#229A9A] shrink-0">

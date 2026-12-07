@@ -33,7 +33,7 @@ export const contractorRegistrationSchema = z.object({
   role: z
     .string({ message: 'Selecione uma função na empresa.' })
     .trim()
-    .refine((val) => (ROLE_OPTIONS as readonly string[]).includes(val), {
+    .refine((val) => val === '' || (ROLE_OPTIONS as readonly string[]).includes(val), {
       message: 'Selecione uma função válida na lista.',
     }),
   fullName: z
@@ -89,7 +89,7 @@ export const contractorRegistrationSchema = z.object({
   cnpj: z
     .string({ message: 'Informe o CNPJ de sua empresa.' })
     .trim()
-    .refine((val) => isValidCNPJ(val), {
+    .refine((val) => val === '' || isValidCNPJ(val), {
       message: 'CNPJ inválido. Verifique os 14 dígitos informados.',
     }),
   companyAddress: z

@@ -87,7 +87,7 @@ function normalizeCadastroPayload(raw: ContractorRegistrationInput) {
   const parsed = contractorRegistrationSchema.parse(raw);
   const nomeCompleto = parsed.fullName.trim();
   const cpf = formatCPF(parsed.cpf);
-  const cnpj = formatCNPJ(parsed.cnpj);
+  const cnpj = parsed.cnpj.trim() ? formatCNPJ(parsed.cnpj) : '';
   const cepEmpresa = formatCEP(parsed.companyCep);
   const telefone = formatPhone(parsed.phone);
 
@@ -408,18 +408,22 @@ async function submitPublicRegistrationViaRest(params: {
       currentDocument: { exists: false },
       updateTransforms: [{ fieldPath: 'criadoEm', setToServerValue: 'REQUEST_TIME' }],
     },
-    {
-      update: {
-        name: `${docBase}/cadastros_chaves/cnpj_${params.normalized.cnpjDigitos}`,
-        fields: {
-          tipo: toStr('cnpj'),
-          valorDigitos: toStr(params.normalized.cnpjDigitos),
-          cadastroId: toStr(params.cadastroId),
-        },
-      },
-      currentDocument: { exists: false },
-      updateTransforms: [{ fieldPath: 'criadoEm', setToServerValue: 'REQUEST_TIME' }],
-    },
+    ...(params.normalized.cnpjDigitos.length === 14
+      ? [
+          {
+            update: {
+              name: `${docBase}/cadastros_chaves/cnpj_${params.normalized.cnpjDigitos}`,
+              fields: {
+                tipo: toStr('cnpj'),
+                valorDigitos: toStr(params.normalized.cnpjDigitos),
+                cadastroId: toStr(params.cadastroId),
+              },
+            },
+            currentDocument: { exists: false },
+            updateTransforms: [{ fieldPath: 'criadoEm', setToServerValue: 'REQUEST_TIME' }],
+          },
+        ]
+      : []),
     ...params.attachments.map((attachment) => ({
       update: {
         name: `${docBase}/cadastros/${params.cadastroId}/documentos/${attachment.tipo}`,
@@ -486,7 +490,10 @@ export async function submitPublicRegistration(
   const path = 'cadastros';
   const cadastroRef = doc(collection(db, path));
   const cpfLockRef = doc(db, 'cadastros_chaves', `cpf_${normalized.cpfDigitos}`);
-  const cnpjLockRef = doc(db, 'cadastros_chaves', `cnpj_${normalized.cnpjDigitos}`);
+  const cnpjLockRef =
+    normalized.cnpjDigitos.length === 14
+      ? doc(db, 'cadastros_chaves', `cnpj_${normalized.cnpjDigitos}`)
+      : null;
 
   try {
     const batch = writeBatch(db);
@@ -508,12 +515,14 @@ export async function submitPublicRegistration(
       criadoEm: serverTimestamp(),
     });
 
-    batch.set(cnpjLockRef, {
-      tipo: 'cnpj',
-      valorDigitos: normalized.cnpjDigitos,
-      cadastroId: cadastroRef.id,
-      criadoEm: serverTimestamp(),
-    });
+    if (cnpjLockRef) {
+      batch.set(cnpjLockRef, {
+        tipo: 'cnpj',
+        valorDigitos: normalized.cnpjDigitos,
+        cadastroId: cadastroRef.id,
+        criadoEm: serverTimestamp(),
+      });
+    }
 
     for (const attachment of parsedAttachments) {
       const docRef = doc(db, path, cadastroRef.id, 'documentos', attachment.tipo);
@@ -1019,7 +1028,10 @@ export async function updateCadastroFull(
     const cnpjChanged = oldCnpjDigitos !== normalized.cnpjDigitos;
 
     const newCpfLockRef = doc(db, 'cadastros_chaves', `cpf_${normalized.cpfDigitos}`);
-    const newCnpjLockRef = doc(db, 'cadastros_chaves', `cnpj_${normalized.cnpjDigitos}`);
+    const newCnpjLockRef =
+      normalized.cnpjDigitos.length === 14
+        ? doc(db, 'cadastros_chaves', `cnpj_${normalized.cnpjDigitos}`)
+        : null;
 
     if (cpfChanged) {
       const existingCpfLock = await getDoc(newCpfLockRef);
@@ -1027,7 +1039,7 @@ export async function updateCadastroFull(
         throw new Error('Já existe outro cadastro registrado com este CPF.');
       }
     }
-    if (cnpjChanged) {
+    if (cnpjChanged && newCnpjLockRef) {
       const existingCnpjLock = await getDoc(newCnpjLockRef);
       if (existingCnpjLock.exists() && existingCnpjLock.data()?.cadastroId !== cadastroId) {
         throw new Error('Já existe outro cadastro registrado com este CNPJ.');
@@ -1056,12 +1068,14 @@ export async function updateCadastroFull(
       if (oldCnpjDigitos.length === 14) {
         batch.delete(doc(db, 'cadastros_chaves', `cnpj_${oldCnpjDigitos}`));
       }
-      batch.set(newCnpjLockRef, {
-        tipo: 'cnpj',
-        valorDigitos: normalized.cnpjDigitos,
-        cadastroId,
-        criadoEm: serverTimestamp(),
-      });
+      if (newCnpjLockRef) {
+        batch.set(newCnpjLockRef, {
+          tipo: 'cnpj',
+          valorDigitos: normalized.cnpjDigitos,
+          cadastroId,
+          criadoEm: serverTimestamp(),
+        });
+      }
     }
 
     await batch.commit();

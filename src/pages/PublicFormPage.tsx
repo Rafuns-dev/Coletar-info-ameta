@@ -390,7 +390,8 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                   {/* 2. Qual será a sua função na empresa */}
                   <div className="group">
                     <label htmlFor="role" className={labelBaseClass}>
-                      Qual será a sua função na empresa
+                      Qual será a sua função na empresa{' '}
+                      <span className="font-normal text-[#7F7F7F]">(opcional)</span>
                     </label>
                     <div className="relative">
                       <Briefcase
@@ -399,7 +400,6 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                       />
                       <select
                         id="role"
-                        required
                         aria-invalid={Boolean(errors.role)}
                         className={getFieldClass(
                           Boolean(errors.role),
@@ -408,7 +408,7 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                         )}
                         {...register('role')}
                       >
-                        <option value="">Selecionar sua resposta</option>
+                        <option value="">Selecionar sua resposta (opcional)</option>
                         {ROLE_OPTIONS.map((option) => (
                           <option key={option} value={option}>
                             {option}
@@ -646,7 +646,8 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                   {/* 10. Informe o CNPJ de sua empresa */}
                   <div className="group">
                     <label htmlFor="cnpj" className={labelBaseClass}>
-                      Informe o CNPJ de sua empresa
+                      Informe o CNPJ de sua empresa{' '}
+                      <span className="font-normal text-[#7F7F7F]">(opcional)</span>
                     </label>
                     <div className="relative">
                       <Controller
@@ -658,7 +659,6 @@ export function PublicFormPage({ onNavigate }: PublicFormPageProps) {
                             type="text"
                             inputMode="numeric"
                             maxLength={18}
-                            required
                             placeholder="00.000.000/0000-00"
                             aria-invalid={Boolean(errors.cnpj)}
                             className={getFieldClass(

@@ -909,10 +909,11 @@ export function RegistrationFullscreenModal({
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
-                  Qual será a sua função na empresa
+                  Qual será a sua função na empresa{' '}
+                  <span className="font-normal text-[var(--text-muted)]">(opcional)</span>
                 </label>
                 <select className={editInputClass} {...register('role')}>
-                  <option value="">Selecionar sua resposta</option>
+                  <option value="">Selecionar sua resposta (opcional)</option>
                   {ROLE_OPTIONS.map((opt) => (
                     <option key={opt} value={opt}>
                       {opt}
@@ -1033,7 +1034,8 @@ export function RegistrationFullscreenModal({
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
-                  Informe o CNPJ de sua empresa
+                  Informe o CNPJ de sua empresa{' '}
+                  <span className="font-normal text-[var(--text-muted)]">(opcional)</span>
                 </label>
                 <Controller
                   name="cnpj"
@@ -1195,8 +1197,12 @@ export function RegistrationFullscreenModal({
                   </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-                  <span className="font-semibold text-[#229A9A]">{record.role}</span>
-                  <span aria-hidden="true">·</span>
+                  {record.role && (
+                    <>
+                      <span className="font-semibold text-[#229A9A]">{record.role}</span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
                   <span className="tabular-nums">
                     Data da Cadastro: {formatDateBR(record.registrationDate)}
                   </span>
@@ -1287,12 +1293,17 @@ export function RegistrationFullscreenModal({
                                   field.mono ? 'font-mono tabular-nums' : 'font-medium'
                                 }`}
                               >
-                                {displayValue}
+                                {displayValue || (
+                                  <span className="text-[var(--text-muted)] font-normal">
+                                    Não informado
+                                  </span>
+                                )}
                               </dd>
                             </div>
 
                             <button
                               type="button"
+                              disabled={!displayValue}
                               onClick={() =>
                                 void handleCopyField(field.key, field.label, displayValue)
                               }

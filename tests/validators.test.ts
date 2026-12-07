@@ -104,6 +104,13 @@ test('schema Zod valida todos os 16 campos obrigatórios corretamente', () => {
   const okResult = contractorRegistrationSchema.safeParse(validPayload);
   assert.equal(okResult.success, true);
 
+  const optionalFieldsResult = contractorRegistrationSchema.safeParse({
+    ...validPayload,
+    role: '',
+    cnpj: '',
+  });
+  assert.equal(optionalFieldsResult.success, true);
+
   const badResult = contractorRegistrationSchema.safeParse({
     ...validPayload,
     cpf: '111.111.111-11',
@@ -111,4 +118,10 @@ test('schema Zod valida todos os 16 campos obrigatórios corretamente', () => {
     email: 'email-invalido',
   });
   assert.equal(badResult.success, false);
+
+  const badRoleResult = contractorRegistrationSchema.safeParse({
+    ...validPayload,
+    role: 'Função Inexistente',
+  });
+  assert.equal(badRoleResult.success, false);
 });
