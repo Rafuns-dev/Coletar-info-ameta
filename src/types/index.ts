@@ -145,6 +145,9 @@ export interface ExpenseItem {
   receiptData?: string;
   approved?: boolean;
   reviewComment?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
 }
 
 export interface InvoiceData {

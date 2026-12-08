@@ -105,8 +105,13 @@ export const ComprovantesArea: React.FC = () => {
       if (r.requestType === 'reembolso') return false;
       if (isAmetaTeam && r.operatorId !== currentUser.id) return false;
 
-      // Só entram em Comprovantes solicitações AMETA já pagas (com objeto payment registrado) ou Finalizadas
-      const hasPayment = Boolean(r.payment);
+      // Só entram em Comprovantes solicitações AMETA já pagas (incluindo registros legados já pagos ou com comprovantes anexados) ou Finalizadas
+      const hasPayment = Boolean(
+        r.payment ||
+          r.advanceReceiptUrl ||
+          r.advancePaidDate ||
+          comprovantes.some((c) => c.requestId === r.id)
+      );
       const isWaitingReceipt =
         hasPayment && (r.status === 'Pago' || r.status === 'Aguardando comprovante');
       const isFinalized = r.status === 'Finalizado';
@@ -127,7 +132,7 @@ export const ComprovantesArea: React.FC = () => {
       }
       return true;
     });
-  }, [requests, currentUser, isAmetaTeam, statusFilter, searchTerm, users]);
+  }, [requests, comprovantes, currentUser, isAmetaTeam, statusFilter, searchTerm, users]);
 
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const selectedRequest = useMemo(
