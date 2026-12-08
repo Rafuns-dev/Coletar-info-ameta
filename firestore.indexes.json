@@ -1,55 +1,15 @@
 {
   "indexes": [
     {
-      "collectionGroup": "cadastros",
+      "collectionGroup": "notas",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "funcao", "order": "ASCENDING" },
-        { "fieldPath": "dataCadastro", "order": "DESCENDING" }
+        { "fieldPath": "prestadorId", "order": "ASCENDING" },
+        { "fieldPath": "dataEmissao", "order": "DESCENDING" }
       ]
     },
     {
-      "collectionGroup": "cadastros",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "funcao", "order": "ASCENDING" },
-        { "fieldPath": "dataCadastro", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "cadastros",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "dataCadastro", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "cadastros",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "nomeCompleto", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "cadastros",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "estadoCivil", "order": "ASCENDING" },
-        { "fieldPath": "dataCadastro", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "cadastros",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "visto", "order": "ASCENDING" },
-        { "fieldPath": "dataCadastro", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "cadastros",
+      "collectionGroup": "notas",
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "status", "order": "ASCENDING" },
@@ -57,51 +17,18 @@
       ]
     },
     {
-      "collectionGroup": "cadastros",
+      "collectionGroup": "comprovantes",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "funcao", "order": "ASCENDING" },
+        { "fieldPath": "notaId", "order": "ASCENDING" },
         { "fieldPath": "criadoEm", "order": "DESCENDING" }
       ]
     },
     {
-      "collectionGroup": "cadastros",
+      "collectionGroup": "comprovantes",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "estadoCivil", "order": "ASCENDING" },
-        { "fieldPath": "criadoEm", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "cadastros",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "visto", "order": "ASCENDING" },
-        { "fieldPath": "criadoEm", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "cadastros",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "funcao", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "dataCadastro", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "termos",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "cadastroId", "order": "ASCENDING" },
-        { "fieldPath": "criadoEm", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "auditoria",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "cadastroId", "order": "ASCENDING" },
+        { "fieldPath": "prestadorId", "order": "ASCENDING" },
         { "fieldPath": "criadoEm", "order": "DESCENDING" }
       ]
     },
@@ -110,7 +37,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "entidade", "order": "ASCENDING" },
-        { "fieldPath": "entidadeId", "order": "ASCENDING" },
         { "fieldPath": "criadoEm", "order": "DESCENDING" }
       ]
     }

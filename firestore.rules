@@ -1,14 +1,19 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // Rede de segurança padrão: negar tudo que não for explicitamente liberado
+    // Regra padrão de bloqueio global
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // ==================== PRIMITIVAS GLOBAIS ====================
+    // ==================== FUNÇÕES AUXILIARES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
 
     function incoming() {
       return request.resource.data;
@@ -18,682 +23,314 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function signedIn() {
-      return request.auth != null;
-    }
-
-    function isValidId(id) {
-      return id is string
-        && id.size() >= 1
-        && id.size() <= 128
-        && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function txt(v, min, max) {
-      return v is string && v.size() >= min && v.size() <= max;
-    }
-
     function temPerfil() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+      return isSignedIn() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
     }
 
     function perfil() {
       return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
     }
 
+    function ativo() {
+      return temPerfil() && perfil().ativo == true;
+    }
+
+    // Admin usado conjuntamente por Financeiro e Coordenação
+    function admin() {
+      return (ativo() && perfil().role in ['admin', 'financeiro']) ||
+        (isSignedIn() && request.auth.token.email == 'blabluki@gmail.com' && request.auth.token.email_verified == true);
+    }
+
     function equipe() {
-      return temPerfil()
-        && perfil().ativo == true
-        && perfil().role in ['admin', 'operador'];
+      return ativo() && (perfil().role == 'admin' || perfil().role == 'operador' || perfil().role == 'financeiro');
     }
 
-    function isAdmin() {
-      return temPerfil()
-        && perfil().ativo == true
-        && perfil().role == 'admin';
+    function eNota() {
+      return ativo() && perfil().role == 'vistoria_nota';
     }
 
-    // ==================== VALIDAÇÕES DE ESQUEMA ====================
-
-    function isValidCpfFormat(cpf) {
-      return cpf is string
-        && cpf.size() == 14
-        && cpf.matches('^[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}$')
-        && !cpf.matches('^(0{3}\\.0{3}\\.0{3}-0{2}|1{3}\\.1{3}\\.1{3}-1{2}|2{3}\\.2{3}\\.2{3}-2{2}|3{3}\\.3{3}\\.3{3}-3{2}|4{3}\\.4{3}\\.4{3}-4{2}|5{3}\\.5{3}\\.5{3}-5{2}|6{3}\\.6{3}\\.6{3}-6{2}|7{3}\\.7{3}\\.7{3}-7{2}|8{3}\\.8{3}\\.8{3}-8{2}|9{3}\\.9{3}\\.9{3}-9{2})$');
+    // Vistoriador AMETA – Comprovantes
+    function eComp() {
+      return ativo() && perfil().role == 'vistoria_ameta';
     }
 
-    function isValidCnpjFormat(cnpj) {
-      return cnpj is string
-        && cnpj.size() == 18
-        && cnpj.matches('^[0-9]{2}\\.[0-9]{3}\\.[0-9]{3}/[0-9]{4}-[0-9]{2}$')
-        && !cnpj.matches('^(0{2}\\.0{3}\\.0{3}/0{4}-0{2}|1{2}\\.1{3}\\.1{3}/1{4}-1{2}|2{2}\\.2{3}\\.2{3}/2{4}-2{2}|3{2}\\.3{3}\\.3{3}/3{4}-3{2}|4{2}\\.4{3}\\.4{3}/4{4}-4{2}|5{2}\\.5{3}\\.5{3}/5{4}-5{2}|6{2}\\.6{3}\\.6{3}/6{4}-6{2}|7{2}\\.7{3}\\.7{3}/7{4}-7{2}|8{2}\\.8{3}\\.8{3}/8{4}-8{2}|9{2}\\.9{3}\\.9{3}/9{4}-9{2})$');
+    function interno() {
+      return admin() || equipe() || eNota() || eComp();
     }
 
-    function isValidCadastro(data) {
-      return data.keys().hasAll([
-        'dataCadastro',
-        'funcao',
-        'nomeCompleto',
-        'cpf',
-        'rg',
-        'naturalidade',
-        'nacionalidade',
-        'estadoCivil',
-        'dataNascimento',
-        'cnpj',
-        'enderecoEmpresa',
-        'cepEmpresa',
-        'nomePai',
-        'nomeMae',
-        'email',
-        'telefone',
-        'status',
-        'observacoes',
-        'visto',
-        'vistoEm',
-        'criadoEm',
-        'atualizadoEm'
-      ])
-      && data.keys().hasOnly([
-        'dataCadastro',
-        'funcao',
-        'nomeCompleto',
-        'cpf',
-        'rg',
-        'naturalidade',
-        'nacionalidade',
-        'estadoCivil',
-        'dataNascimento',
-        'cnpj',
-        'enderecoEmpresa',
-        'cepEmpresa',
-        'nomePai',
-        'nomeMae',
-        'email',
-        'telefone',
-        'status',
-        'observacoes',
-        'visto',
-        'vistoEm',
-        'criadoEm',
-        'atualizadoEm',
-        'nomeCompletoLower',
-        'cpfDigitos',
-        'cnpjDigitos',
-        'telefoneDigitos',
-        'cepDigitos'
-      ])
-      && txt(data.dataCadastro, 10, 10)
-      && data.dataCadastro.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-      && data.funcao is string
-      && data.funcao in [
-        '',
-        'Analista de documentação',
-        'Técnico de Instalação',
-        'Técnico de Vistoria'
-      ]
-      && txt(data.nomeCompleto, 3, 150)
-      && isValidCpfFormat(data.cpf)
-      && txt(data.rg, 5, 30)
-      && txt(data.naturalidade, 2, 120)
-      && txt(data.nacionalidade, 2, 80)
-      && data.estadoCivil is string
-      && data.estadoCivil in [
-        'Solteiro(a)',
-        'Casado(a)',
-        'União Estável',
-        'Divorciado(a)',
-        'Separado(a)',
-        'Viúvo(a)'
-      ]
-      && txt(data.dataNascimento, 10, 10)
-      && data.dataNascimento.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-      && (data.cnpj == '' || isValidCnpjFormat(data.cnpj))
-      && txt(data.enderecoEmpresa, 5, 250)
-      && txt(data.cepEmpresa, 9, 9)
-      && data.cepEmpresa.matches('^[0-9]{5}-[0-9]{3}$')
-      && txt(data.nomePai, 3, 150)
-      && txt(data.nomeMae, 3, 150)
-      && txt(data.email, 5, 160)
-      && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
-      && txt(data.telefone, 14, 15)
-      && data.telefone.matches('^\\([0-9]{2}\\) [0-9]{4,5}-[0-9]{4}$')
-      && data.status is string
-      && data.status in ['Novo', 'Em análise', 'Dados conferidos', 'Concluído']
-      && txt(data.observacoes, 0, 4000)
-      && data.visto is bool
-      && (data.vistoEm == null || data.vistoEm is timestamp)
-      && data.criadoEm is timestamp
-      && data.atualizadoEm is timestamp
-      && (!('nomeCompletoLower' in data) || txt(data.nomeCompletoLower, 3, 150))
-      && (!('cpfDigitos' in data) || (txt(data.cpfDigitos, 11, 11) && data.cpfDigitos.matches('^[0-9]{11}$')))
-      && (!('cnpjDigitos' in data) || (
-        data.cnpj == ''
-          ? data.cnpjDigitos == ''
-          : (txt(data.cnpjDigitos, 14, 14) && data.cnpjDigitos.matches('^[0-9]{14}$'))
-      ))
-      && (!('telefoneDigitos' in data) || (txt(data.telefoneDigitos, 10, 11) && data.telefoneDigitos.matches('^[0-9]{10,11}$')))
-      && (!('cepDigitos' in data) || (txt(data.cepDigitos, 8, 8) && data.cepDigitos.matches('^[0-9]{8}$')));
+    function acessoFluxoEquipes() {
+      return admin() || eNota() || eComp();
     }
 
-    function hasNormalizedCadastroFields(data) {
-      return data.keys().hasAll([
-        'nomeCompletoLower',
-        'cpfDigitos',
-        'cnpjDigitos',
-        'telefoneDigitos',
-        'cepDigitos'
-      ]);
-    }
-
-    function isValidCadastroChave(data, chaveId) {
-      return data.keys().hasAll(['tipo', 'valorDigitos', 'cadastroId', 'criadoEm'])
-        && data.keys().hasOnly(['tipo', 'valorDigitos', 'cadastroId', 'criadoEm'])
-        && data.tipo is string
-        && data.tipo in ['cpf', 'cnpj']
-        && data.valorDigitos is string
-        && (
-          (data.tipo == 'cpf' && data.valorDigitos.size() == 11 && data.valorDigitos.matches('^[0-9]{11}$') && chaveId == 'cpf_' + data.valorDigitos)
-          || (data.tipo == 'cnpj' && data.valorDigitos.size() == 14 && data.valorDigitos.matches('^[0-9]{14}$') && chaveId == 'cnpj_' + data.valorDigitos)
-        )
-        && isValidId(data.cadastroId)
-        && data.criadoEm is timestamp;
-    }
-
-    function isPublicDocumentType(tipo) {
-      return tipo in ['rg', 'cnh', 'certificado_mei'];
-    }
-
-    function isCoordinatorDocumentType(tipo) {
-      return tipo in ['pgr', 'pcmso', 'ficha_epi', 'ctps', 'integracao', 'nr10', 'os', 'nr7', 'nr35', 'aso'];
-    }
-
-    function isValidDocumentoAnexo(data, docTipo) {
-      return data.keys().hasAll([
-        'tipo',
-        'nomeArquivo',
-        'mimeType',
-        'tamanhoBytes',
-        'conteudoBase64',
-        'criadoEm',
-        'atualizadoEm'
-      ])
-      && data.keys().hasOnly([
-        'tipo',
-        'nomeArquivo',
-        'mimeType',
-        'tamanhoBytes',
-        'conteudoBase64',
-        'criadoEm',
-        'atualizadoEm'
-      ])
-      && data.tipo is string
-      && data.tipo == docTipo
-      && (isPublicDocumentType(docTipo) || isCoordinatorDocumentType(docTipo))
-      && txt(data.nomeArquivo, 1, 200)
-      && data.mimeType is string
-      && (
-        (isPublicDocumentType(docTipo) && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])
-        || (isCoordinatorDocumentType(docTipo) && data.mimeType == 'application/pdf')
-      )
-      && data.tamanhoBytes is int
-      && data.tamanhoBytes >= 1
-      && data.tamanhoBytes <= 716800
-      && txt(data.conteudoBase64, 4, 960000)
-      && data.criadoEm is timestamp
-      && data.atualizadoEm is timestamp;
-    }
-
-    function isValidValidade(data, valTipo) {
-      return data.keys().hasAll([
-        'tipo',
-        'validade',
-        'nomeArquivo',
-        'criadoEm',
-        'atualizadoEm'
-      ])
-      && data.keys().hasOnly([
-        'tipo',
-        'validade',
-        'nomeArquivo',
-        'criadoEm',
-        'atualizadoEm'
-      ])
-      && data.tipo is string
-      && data.tipo == valTipo
-      && isCoordinatorDocumentType(valTipo)
-      && (
-        (valTipo == 'ctps' && data.validade == null)
-        || (
-          valTipo != 'ctps'
-          && data.validade is string
-          && data.validade.size() == 10
-          && data.validade.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        )
-      )
-      && txt(data.nomeArquivo, 1, 200)
-      && data.criadoEm is timestamp
-      && data.atualizadoEm is timestamp;
-    }
-
-    function isValidCamposTemplate(campos) {
-      return campos is map
-        && campos.keys().hasAll([
-          'CONTRATADA_RAZAO_SOCIAL',
-          'CONTRATADA_CNPJ',
-          'CONTRATADA_ENDERECO',
-          'VALOR_TOTAL',
-          'VALOR_EXTENSO',
-          'MARCA_INTEGRAL',
-          'MARCA_PARCELADO',
-          'NUM_PARCELAS',
-          'NUM_PARCELAS_EXTENSO',
-          'VALOR_PARCELA',
-          'MES_ANO_INICIO',
-          'LOCAL_DATA'
-        ])
-        && campos.keys().hasOnly([
-          'CONTRATADA_RAZAO_SOCIAL',
-          'CONTRATADA_CNPJ',
-          'CONTRATADA_ENDERECO',
-          'VALOR_TOTAL',
-          'VALOR_EXTENSO',
-          'MARCA_INTEGRAL',
-          'MARCA_PARCELADO',
-          'NUM_PARCELAS',
-          'NUM_PARCELAS_EXTENSO',
-          'VALOR_PARCELA',
-          'MES_ANO_INICIO',
-          'LOCAL_DATA'
-        ])
-        && txt(campos.CONTRATADA_RAZAO_SOCIAL, 0, 250)
-        && txt(campos.CONTRATADA_CNPJ, 0, 40)
-        && txt(campos.CONTRATADA_ENDERECO, 0, 350)
-        && txt(campos.VALOR_TOTAL, 0, 60)
-        && txt(campos.VALOR_EXTENSO, 0, 300)
-        && txt(campos.MARCA_INTEGRAL, 0, 10)
-        && txt(campos.MARCA_PARCELADO, 0, 10)
-        && txt(campos.NUM_PARCELAS, 0, 30)
-        && txt(campos.NUM_PARCELAS_EXTENSO, 0, 120)
-        && txt(campos.VALOR_PARCELA, 0, 60)
-        && txt(campos.MES_ANO_INICIO, 0, 60)
-        && txt(campos.LOCAL_DATA, 0, 180);
-    }
-
-    function isValidTermo(data) {
-      return data.keys().hasAll([
-        'cadastroId',
-        'razaoSocialContratada',
-        'cnpjContratada',
-        'valorTotal',
-        'formaAbatimento',
-        'numParcelas',
-        'valorParcela',
-        'mesAnoInicio',
-        'localData',
-        'documentosSelecionados',
-        'camposTemplate',
-        'formatoInicial',
-        'geradoPorUid',
-        'geradoPorNome',
-        'geradoPorEmail',
-        'criadoEm'
-      ])
-      && data.keys().hasOnly([
-        'cadastroId',
-        'razaoSocialContratada',
-        'cnpjContratada',
-        'valorTotal',
-        'formaAbatimento',
-        'numParcelas',
-        'valorParcela',
-        'mesAnoInicio',
-        'localData',
-        'documentosSelecionados',
-        'camposTemplate',
-        'formatoInicial',
-        'geradoPorUid',
-        'geradoPorNome',
-        'geradoPorEmail',
-        'criadoEm'
-      ])
-      && isValidId(data.cadastroId)
-      && txt(data.razaoSocialContratada, 0, 250)
-      && txt(data.cnpjContratada, 0, 40)
-      && txt(data.valorTotal, 0, 40)
-      && data.formaAbatimento is string && data.formaAbatimento in ['integral', 'parcelado', 'blank']
-      && txt(data.numParcelas, 0, 20)
-      && txt(data.valorParcela, 0, 40)
-      && txt(data.mesAnoInicio, 0, 40)
-      && txt(data.localData, 0, 180)
-      && data.documentosSelecionados is list
-      && data.documentosSelecionados.size() >= 1
-      && data.documentosSelecionados.size() <= 40
-      && data.documentosSelecionados[0] is string
-      && data.documentosSelecionados[0].size() >= 1
-      && data.documentosSelecionados[0].size() <= 300
-      && isValidCamposTemplate(data.camposTemplate)
-      && data.formatoInicial is string && data.formatoInicial in ['docx', 'pdf']
-      && isValidId(data.geradoPorUid)
-      && txt(data.geradoPorNome, 1, 150)
-      && txt(data.geradoPorEmail, 3, 160)
-      && data.criadoEm is timestamp;
-    }
-
+    // ==================== VALIDADORES DE SCHEMA ====================
     function isValidUsuario(data) {
-      return data.keys().hasAll([
-        'nome',
-        'email',
-        'role',
-        'ativo',
-        'criadoEm'
-      ])
-      && data.keys().hasOnly([
-        'nome',
-        'email',
-        'role',
-        'ativo',
-        'criadoEm',
-        'atualizadoEm'
-      ])
-      && txt(data.nome, 2, 150)
-      && txt(data.email, 5, 160)
-      && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
-      && data.role is string && data.role in ['admin', 'operador']
-      && data.ativo is bool
-      && data.criadoEm is timestamp
-      && (!('atualizadoEm' in data) || data.atualizadoEm is timestamp);
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'ativo']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'cpfCnpj', 'phone', 'role', 'ativo', 'isFirstLogin', 'createdAt']) &&
+        data.uid is string && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 150 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.role in ['admin', 'operador', 'financeiro', 'vistoria_nota', 'vistoria_ameta'] &&
+        data.ativo is bool &&
+        (!('cpfCnpj' in data) || (data.cpfCnpj is string && data.cpfCnpj.size() <= 30)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('isFirstLogin' in data) || data.isFirstLogin is bool) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40));
     }
 
-    function isValidAuditoriaDetalhes(detalhes) {
-      return detalhes is map
-        && detalhes.keys().hasOnly([
-          'formato',
-          'valorTotal',
-          'formaAbatimento',
-          'razaoSocial',
-          'statusAnterior',
-          'statusNovo',
-          'termoId',
-          'resumo'
-        ])
-        && (!('formato' in detalhes) || txt(detalhes.formato, 0, 20))
-        && (!('valorTotal' in detalhes) || txt(detalhes.valorTotal, 0, 40))
-        && (!('formaAbatimento' in detalhes) || txt(detalhes.formaAbatimento, 0, 30))
-        && (!('razaoSocial' in detalhes) || txt(detalhes.razaoSocial, 0, 250))
-        && (!('statusAnterior' in detalhes) || txt(detalhes.statusAnterior, 0, 40))
-        && (!('statusNovo' in detalhes) || txt(detalhes.statusNovo, 0, 40))
-        && (!('termoId' in detalhes) || txt(detalhes.termoId, 0, 128))
-        && (!('resumo' in detalhes) || txt(detalhes.resumo, 0, 400));
+    // Validação estrita dos EXATOS 16 campos do formulário público + metadados de sistema
+    function isValidCadastroPublicoCreate(data) {
+      return data.keys().hasAll([
+          'nome', 'cpf', 'rg', 'dataNascimento', 'filiacaoMae', 'filiacaoPai',
+          'funcao', 'empresa', 'cnpj', 'telefone', 'email', 'cep',
+          'endereco', 'cidadeUf', 'dadosBancarios', 'chavePix',
+          'status', 'criadoEm'
+        ]) &&
+        data.keys().hasOnly([
+          'nome', 'cpf', 'rg', 'dataNascimento', 'filiacaoMae', 'filiacaoPai',
+          'funcao', 'empresa', 'cnpj', 'telefone', 'email', 'cep',
+          'endereco', 'cidadeUf', 'dadosBancarios', 'chavePix',
+          'status', 'criadoEm'
+        ]) &&
+        data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 150 &&
+        data.cpf is string && data.cpf.size() >= 11 && data.cpf.size() <= 20 &&
+        data.rg is string && data.rg.size() >= 4 && data.rg.size() <= 30 &&
+        data.dataNascimento is string && data.dataNascimento.size() >= 8 && data.dataNascimento.size() <= 20 &&
+        data.filiacaoMae is string && data.filiacaoMae.size() >= 2 && data.filiacaoMae.size() <= 150 &&
+        data.filiacaoPai is string && data.filiacaoPai.size() <= 150 &&
+        data.funcao is string && data.funcao.size() >= 2 && data.funcao.size() <= 120 &&
+        data.empresa is string && data.empresa.size() >= 2 && data.empresa.size() <= 180 &&
+        data.cnpj is string && data.cnpj.size() >= 14 && data.cnpj.size() <= 25 &&
+        data.telefone is string && data.telefone.size() >= 8 && data.telefone.size() <= 30 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 180 &&
+        data.cep is string && data.cep.size() >= 8 && data.cep.size() <= 15 &&
+        data.endereco is string && data.endereco.size() >= 4 && data.endereco.size() <= 250 &&
+        data.cidadeUf is string && data.cidadeUf.size() >= 3 && data.cidadeUf.size() <= 100 &&
+        data.dadosBancarios is string && data.dadosBancarios.size() >= 4 && data.dadosBancarios.size() <= 200 &&
+        data.chavePix is string && data.chavePix.size() >= 3 && data.chavePix.size() <= 150 &&
+        data.status == 'Pendente' &&
+        data.criadoEm == request.time;
+    }
+
+    function isValidCadastroUpdate(data) {
+      return data.status in ['Pendente', 'Em andamento', 'Concluído'] &&
+        data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 150 &&
+        (!('concluidoPorUid' in data) || (data.concluidoPorUid is string && data.concluidoPorUid.size() <= 128)) &&
+        (!('concluidoPorNome' in data) || (data.concluidoPorNome is string && data.concluidoPorNome.size() <= 150));
+    }
+
+    function isValidNota(data) {
+      return data.keys().hasAll([
+          'prestadorId', 'prestadorNome', 'prestadorCnpj', 'numero', 'dataEmissao',
+          'valor', 'descricao', 'status', 'criadoPorUid', 'criadoPorNome', 'criadoEm', 'atualizadoEm'
+        ]) &&
+        data.keys().hasOnly([
+          'prestadorId', 'prestadorNome', 'prestadorCnpj', 'prestadorEmpresa', 'prestadorFuncao',
+          'numero', 'dataEmissao', 'valor', 'descricao', 'observacoes',
+          'arquivoPath', 'arquivoNome', 'arquivoData', 'status', 'criadoPorUid', 'criadoPorNome', 'criadoEm', 'atualizadoEm'
+        ]) &&
+        isValidId(data.prestadorId) &&
+        data.prestadorNome is string && data.prestadorNome.size() >= 2 && data.prestadorNome.size() <= 150 &&
+        data.prestadorCnpj is string && data.prestadorCnpj.size() >= 14 && data.prestadorCnpj.size() <= 25 &&
+        data.numero is string && data.numero.size() >= 1 && data.numero.size() <= 60 &&
+        data.dataEmissao is string && data.dataEmissao.size() >= 8 && data.dataEmissao.size() <= 20 &&
+        data.valor is number && data.valor > 0 &&
+        data.descricao is string && data.descricao.size() >= 3 && data.descricao.size() <= 1000 &&
+        (!('observacoes' in data) || (data.observacoes is string && data.observacoes.size() <= 1000)) &&
+        (!('prestadorEmpresa' in data) || (data.prestadorEmpresa is string && data.prestadorEmpresa.size() <= 180)) &&
+        (!('prestadorFuncao' in data) || (data.prestadorFuncao is string && data.prestadorFuncao.size() <= 120)) &&
+        (!('arquivoPath' in data) || (data.arquivoPath is string && data.arquivoPath.size() <= 500)) &&
+        (!('arquivoNome' in data) || (data.arquivoNome is string && data.arquivoNome.size() <= 250)) &&
+        (!('arquivoData' in data) || (data.arquivoData is string && data.arquivoData.size() <= 900000)) &&
+        data.status in ['Emitida', 'Aguardando comprovante', 'Comprovada'] &&
+        data.criadoPorUid is string && data.criadoPorUid.size() <= 128 &&
+        data.criadoPorNome is string && data.criadoPorNome.size() >= 2 && data.criadoPorNome.size() <= 150;
+    }
+
+    function isValidComprovante(data) {
+      return (
+        (('notaId' in data && isValidId(data.notaId)) || ('requestId' in data && isValidId(data.requestId))) &&
+        (!('notaId' in data) || isValidId(data.notaId)) &&
+        (!('requestId' in data) || isValidId(data.requestId)) &&
+        (!('prestadorId' in data) || isValidId(data.prestadorId)) &&
+        (!('prestadorName' in data) || (data.prestadorName is string && data.prestadorName.size() <= 150)) &&
+        (!('categoria' in data) || data.categoria in ['Hospedagem', 'Combustível', 'Alimentação', 'Almoço', 'Pedágios', 'Estacionamento', 'Outras despesas']) &&
+        (!('valor' in data) || (data.valor is number && data.valor >= 0)) &&
+        data.descricao is string && data.descricao.size() >= 1 && data.descricao.size() <= 500 &&
+        data.data is string && data.data.size() >= 8 && data.data.size() <= 20 &&
+        data.arquivoPath is string && data.arquivoPath.size() >= 1 && data.arquivoPath.size() <= 500 &&
+        (!('arquivoNome' in data) || (data.arquivoNome is string && data.arquivoNome.size() <= 250)) &&
+        (!('arquivoData' in data) || (data.arquivoData is string && data.arquivoData.size() <= 900000)) &&
+        data.tipo in ['application/pdf', 'image/jpeg', 'image/png'] &&
+        data.tamanho is number && data.tamanho > 0 && data.tamanho <= 10485760 &&
+        data.criadoPorUid is string && data.criadoPorUid.size() <= 128 &&
+        data.criadoPorNome is string && data.criadoPorNome.size() >= 2 && data.criadoPorNome.size() <= 150 &&
+        (!('reviewStatus' in data) || data.reviewStatus in ['pendente', 'aprovado', 'reprovado']) &&
+        (!('reviewComment' in data) || (data.reviewComment is string && data.reviewComment.size() <= 500)) &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+        (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 150)) &&
+        (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 40))
+      );
     }
 
     function isValidAuditoria(data) {
+      return data.keys().hasAll(['acao', 'entidade', 'entidadeId', 'autorUid', 'autorNome', 'autorRole', 'criadoEm']) &&
+        data.keys().hasOnly(['acao', 'entidade', 'entidadeId', 'detalhes', 'autorUid', 'autorNome', 'autorRole', 'criadoEm']) &&
+        data.acao is string && data.acao.size() >= 2 && data.acao.size() <= 120 &&
+        data.entidade in ['cadastro', 'nota', 'comprovante', 'usuario', 'solicitacao'] &&
+        data.entidadeId is string && data.entidadeId.size() >= 1 && data.entidadeId.size() <= 128 &&
+        (!('detalhes' in data) || (data.detalhes is string && data.detalhes.size() <= 1000)) &&
+        data.autorUid is string && data.autorUid == request.auth.uid &&
+        data.autorNome is string && data.autorNome.size() >= 2 && data.autorNome.size() <= 150 &&
+        data.autorRole is string && data.autorRole.size() <= 50 &&
+        data.criadoEm == request.time;
+    }
+
+    function isValidNotificacao(data) {
       return data.keys().hasAll([
-        'acao',
-        'entidade',
-        'entidadeId',
-        'cadastroId',
-        'uid',
-        'nome',
-        'email',
-        'detalhes',
-        'criadoEm'
-      ])
-      && data.keys().hasOnly([
-        'acao',
-        'entidade',
-        'entidadeId',
-        'cadastroId',
-        'uid',
-        'nome',
-        'email',
-        'detalhes',
-        'criadoEm'
-      ])
-      && data.acao is string
-      && data.acao in [
-        'LOGIN',
-        'LOGOUT',
-        'LOGOUT_INATIVIDADE',
-        'ABRIU_CADASTRO',
-        'EDITOU_CADASTRO',
-        'ALTEROU_STATUS',
-        'SALVOU_OBSERVACOES',
-        'EXCLUIU_CADASTRO',
-        'GEROU_TERMO_DOCX',
-        'GEROU_TERMO_PDF',
-        'REBAIXOU_TERMO_DOCX',
-        'REBAIXOU_TERMO_PDF',
-        'CRIOU_USUARIO',
-        'ATUALIZOU_USUARIO',
-        'REMOVEU_USUARIO',
-        'ANEXOU_DOCUMENTO',
-        'EXCLUIU_DOCUMENTO'
-      ]
-      && data.entidade is string
-      && data.entidade in ['sessao', 'cadastros', 'termos', 'usuarios']
-      && isValidId(data.entidadeId)
-      && txt(data.cadastroId, 0, 128)
-      && isValidId(data.uid)
-      && txt(data.nome, 1, 150)
-      && txt(data.email, 3, 160)
-      && isValidAuditoriaDetalhes(data.detalhes)
-      && data.criadoEm is timestamp;
+          'title', 'message', 'date', 'recipientUid', 'recipientRoles', 'readBy', 'senderUid', 'criadoEm'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'message', 'date', 'recipientUid', 'recipientRoles', 'readBy', 'senderUid', 'criadoEm'
+        ]) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+        data.date is string && data.date.size() >= 8 && data.date.size() <= 40 &&
+        data.recipientUid is string && data.recipientUid.size() <= 128 &&
+        data.recipientRoles is list && data.recipientRoles.size() <= 5 &&
+        data.recipientRoles.hasOnly(['admin', 'operador', 'financeiro', 'vistoria_nota', 'vistoria_ameta']) &&
+        (data.recipientUid.size() > 0 || data.recipientRoles.size() > 0) &&
+        data.readBy is list && data.readBy.size() <= 50 &&
+        (data.readBy.size() == 0 || data.readBy[0] is string) &&
+        data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128;
     }
 
-    // ==================== REGRAS DAS COLEÇÕES ====================
-
-    // CADASTROS (formulário público)
-    match /cadastros/{cadastroId} {
-      // Visitante sem login: SOMENTE criar com os 16 campos exatos, campos normalizados, estado inicial fixo
-      // e criação atômica das chaves únicas de CPF e CNPJ (bloqueia duplicidade no banco)
-      allow create: if isValidId(cadastroId)
-        && isValidCadastro(incoming())
-        && hasNormalizedCadastroFields(incoming())
-        && incoming().status == 'Novo'
-        && incoming().observacoes == ''
-        && incoming().visto == false
-        && incoming().vistoEm == null
-        && incoming().criadoEm == request.time
-        && incoming().atualizadoEm == request.time
-        && existsAfter(/databases/$(database)/documents/cadastros_chaves/$('cpf_' + incoming().cpfDigitos))
-        && (
-          incoming().cnpjDigitos == ''
-          || existsAfter(/databases/$(database)/documents/cadastros_chaves/$('cnpj_' + incoming().cnpjDigitos))
-        );
-
-      // Somente a equipe com perfil ativo lê
-      allow get, list: if equipe();
-
-      // Equipe atualiza: operador só status/observações/visto; admin pode tudo
-      allow update: if equipe()
-        && isValidId(cadastroId)
-        && isValidCadastro(incoming())
-        && incoming().criadoEm == existing().criadoEm
-        && incoming().atualizadoEm == request.time
-        && (
-          isAdmin()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'status',
-            'observacoes',
-            'visto',
-            'vistoEm',
-            'atualizadoEm'
-          ])
-        );
-
-      // Só administrador exclui
-      allow delete: if isAdmin() && isValidId(cadastroId);
-
-      // DOCUMENTOS ANEXADOS (Públicos e do Colaborador)
-      match /documentos/{docTipo} {
-        allow get: if equipe()
-          && isValidId(cadastroId)
-          && (isPublicDocumentType(docTipo) || isCoordinatorDocumentType(docTipo));
-
-        allow list: if equipe();
-
-        // Visitante sem login: apenas na criação atômica do cadastro correspondente (documentos públicos)
-        // Equipe autenticada: pode anexar em cadastro existente (públicos ou coordenador)
-        allow create: if isValidId(cadastroId)
-          && (isPublicDocumentType(docTipo) || isCoordinatorDocumentType(docTipo))
-          && isValidDocumentoAnexo(incoming(), docTipo)
-          && incoming().criadoEm == request.time
-          && incoming().atualizadoEm == request.time
-          && (
-            (
-              isPublicDocumentType(docTipo)
-              && (
-                (equipe() && exists(/databases/$(database)/documents/cadastros/$(cadastroId)))
-                || (
-                  existsAfter(/databases/$(database)/documents/cadastros/$(cadastroId))
-                  && getAfter(/databases/$(database)/documents/cadastros/$(cadastroId)).data.criadoEm == request.time
-                )
-              )
-            )
-            ||
-            (
-              isCoordinatorDocumentType(docTipo)
-              && equipe()
-              && exists(/databases/$(database)/documents/cadastros/$(cadastroId))
-            )
-          );
-
-        allow update: if equipe()
-          && isValidId(cadastroId)
-          && (isPublicDocumentType(docTipo) || isCoordinatorDocumentType(docTipo))
-          && isValidDocumentoAnexo(incoming(), docTipo)
-          && exists(/databases/$(database)/documents/cadastros/$(cadastroId))
-          && incoming().criadoEm == existing().criadoEm
-          && incoming().atualizadoEm == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'nomeArquivo',
-            'mimeType',
-            'tamanhoBytes',
-            'conteudoBase64',
-            'atualizadoEm'
-          ]);
-
-        allow delete: if isAdmin()
-          && isValidId(cadastroId)
-          && (isPublicDocumentType(docTipo) || isCoordinatorDocumentType(docTipo));
-      }
-
-      // VALIDADES DOS DOCUMENTOS TÉCNICOS
-      match /validades/{valTipo} {
-        allow get, list: if equipe();
-
-        allow create: if equipe()
-          && isValidId(cadastroId)
-          && isCoordinatorDocumentType(valTipo)
-          && isValidValidade(incoming(), valTipo)
-          && incoming().criadoEm == request.time
-          && incoming().atualizadoEm == request.time
-          && exists(/databases/$(database)/documents/cadastros/$(cadastroId));
-
-        allow update: if equipe()
-          && isValidId(cadastroId)
-          && isCoordinatorDocumentType(valTipo)
-          && isValidValidade(incoming(), valTipo)
-          && exists(/databases/$(database)/documents/cadastros/$(cadastroId))
-          && incoming().criadoEm == existing().criadoEm
-          && incoming().atualizadoEm == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'validade',
-            'nomeArquivo',
-            'atualizadoEm'
-          ]);
-
-        allow delete: if isAdmin()
-          && isValidId(cadastroId)
-          && isCoordinatorDocumentType(valTipo);
-      }
+    function isNotifRecipient(data) {
+      return data.recipientUid == request.auth.uid ||
+        (ativo() && perfil().role in data.recipientRoles) ||
+        (isSignedIn() && request.auth.token.email == 'blabluki@gmail.com' && request.auth.token.email_verified == true && 'admin' in data.recipientRoles);
     }
 
-    match /{path=**}/validades/{valTipo} {
-      allow read: if equipe();
-    }
+    // ==================== COLEÇÕES ====================
 
-    // CHAVES DE UNICIDADE (anti-duplicidade de CPF/CNPJ sem exposição pública)
-    match /cadastros_chaves/{chaveId} {
-      allow get, list: if isAdmin();
-
-      allow create: if isValidId(chaveId)
-        && isValidCadastroChave(incoming(), chaveId)
-        && incoming().criadoEm == request.time
-        && (
-          (isAdmin() && existsAfter(/databases/$(database)/documents/cadastros/$(incoming().cadastroId)))
-          || (
-            existsAfter(/databases/$(database)/documents/cadastros/$(incoming().cadastroId))
-            && getAfter(/databases/$(database)/documents/cadastros/$(incoming().cadastroId)).data.criadoEm == request.time
-            && (
-              (incoming().tipo == 'cpf' && getAfter(/databases/$(database)/documents/cadastros/$(incoming().cadastroId)).data.cpfDigitos == incoming().valorDigitos)
-              || (incoming().tipo == 'cnpj' && getAfter(/databases/$(database)/documents/cadastros/$(incoming().cadastroId)).data.cnpjDigitos == incoming().valorDigitos)
-            )
-          )
-        );
-
-      allow update: if false;
-      allow delete: if isAdmin() && isValidId(chaveId);
-    }
-
-    // TERMOS DE DESCONTO GERADOS
-    match /termos/{termoId} {
-      allow get, list: if equipe();
-
-      allow create: if equipe()
-        && isValidId(termoId)
-        && isValidTermo(incoming())
-        && incoming().geradoPorUid == request.auth.uid
-        && incoming().criadoEm == request.time
-        && exists(/databases/$(database)/documents/cadastros/$(incoming().cadastroId));
-
-      allow update: if false;
-      allow delete: if isAdmin() && isValidId(termoId);
-    }
-
-    // AUDITORIA
-    match /auditoria/{auditoriaId} {
-      allow get, list: if isAdmin();
-
-      allow create: if equipe()
-        && isValidId(auditoriaId)
-        && isValidAuditoria(incoming())
-        && incoming().uid == request.auth.uid
-        && incoming().criadoEm == request.time;
-
-      allow update, delete: if false;
-    }
-
-    // USUÁRIOS DO PAINEL
     match /usuarios/{uid} {
-      allow get: if (signedIn() && request.auth.uid == uid) || isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create: if isValidId(uid) && admin() && isValidUsuario(incoming());
+      allow update: if isValidId(uid) && isValidUsuario(incoming()) && (
+        admin() ||
+        (request.auth.uid == uid &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['isFirstLogin']) &&
+         incoming().role == existing().role &&
+         incoming().ativo == existing().ativo)
+      );
+      allow delete: if isValidId(uid) && admin();
+    }
 
-      allow create: if isAdmin()
-        && isValidId(uid)
-        && isValidUsuario(incoming())
-        && incoming().criadoEm == request.time
-        && (!('atualizadoEm' in incoming()) || incoming().atualizadoEm == request.time);
+    match /solicitacoes/{id} {
+      allow get: if isValidId(id) && interno();
+      allow list: if interno();
+      allow create: if isValidId(id) && interno();
+      allow update: if isValidId(id) && interno();
+      allow delete: if isValidId(id) && admin();
+    }
 
-      allow update: if isAdmin()
-        && isValidId(uid)
-        && isValidUsuario(incoming())
-        && incoming().criadoEm == existing().criadoEm
-        && (!('atualizadoEm' in incoming()) || incoming().atualizadoEm == request.time)
-        && !(uid == request.auth.uid && (incoming().ativo == false || incoming().role != 'admin'))
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'nome',
-          'email',
-          'role',
-          'ativo',
-          'atualizadoEm'
+    // cadastros: formulário público cria com exatos 16 campos; leitura por acessoFluxoEquipes(); update e delete apenas admin() (Financeiro & Coordenação)
+    match /cadastros/{id} {
+      allow get: if isValidId(id) && acessoFluxoEquipes();
+      allow list: if acessoFluxoEquipes();
+      allow create: if isValidId(id) && isValidCadastroPublicoCreate(incoming());
+      allow update: if isValidId(id) && admin() && isValidCadastroUpdate(incoming()) &&
+        incoming().criadoEm == existing().criadoEm;
+      allow delete: if isValidId(id) && admin();
+    }
+
+    match /notas/{id} {
+      allow get: if isValidId(id) && acessoFluxoEquipes();
+      allow list: if acessoFluxoEquipes();
+      allow create: if isValidId(id) && (eNota() || admin()) &&
+        isValidNota(incoming()) &&
+        incoming().criadoPorUid == request.auth.uid &&
+        incoming().criadoEm == request.time &&
+        incoming().atualizadoEm == request.time &&
+        incoming().status == 'Emitida' &&
+        exists(/databases/$(database)/documents/cadastros/$(incoming().prestadorId));
+      allow update: if isValidId(id) && isValidNota(incoming()) &&
+        incoming().criadoEm == existing().criadoEm &&
+        incoming().criadoPorUid == existing().criadoPorUid &&
+        incoming().atualizadoEm == request.time && (
+          admin() ||
+          (eNota() && existing().criadoPorUid == request.auth.uid &&
+           existing().status == 'Emitida' &&
+           incoming().status in ['Emitida', 'Aguardando comprovante']) ||
+          (eComp() &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'atualizadoEm']) &&
+           existing().status in ['Emitida', 'Aguardando comprovante', 'Comprovada'] &&
+           incoming().status == 'Comprovada')
+        );
+      allow delete: if isValidId(id) && admin();
+    }
+
+    match /comprovantes/{id} {
+      allow get: if isValidId(id) && acessoFluxoEquipes();
+      allow list: if acessoFluxoEquipes();
+      allow create: if isValidId(id) && (eComp() || admin()) &&
+        isValidComprovante(incoming()) &&
+        incoming().criadoPorUid == request.auth.uid &&
+        incoming().criadoEm == request.time &&
+        (
+          (!('notaId' in incoming()) || exists(/databases/$(database)/documents/notas/$(incoming().notaId))) &&
+          (!('requestId' in incoming()) || exists(/databases/$(database)/documents/solicitacoes/$(incoming().requestId)))
+        );
+      allow update: if isValidId(id) &&
+        isValidComprovante(incoming()) &&
+        admin() &&
+        incoming().criadoPorUid == existing().criadoPorUid &&
+        incoming().criadoEm == existing().criadoEm &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'reviewStatus', 'reviewComment', 'reviewedByUid', 'reviewedByName', 'reviewedAt'
         ]);
+      allow delete: if isValidId(id) && admin();
+    }
 
-      allow delete: if isAdmin()
-        && isValidId(uid)
-        && uid != request.auth.uid;
+    match /auditoria/{id} {
+      allow get: if isValidId(id) && interno();
+      allow list: if interno();
+      allow create: if isValidId(id) && interno() && isValidAuditoria(incoming());
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /notificacoes/{id} {
+      allow get: if isValidId(id) && interno() && isNotifRecipient(existing());
+      allow list: if interno() && isNotifRecipient(resource.data);
+      allow create: if isValidId(id) && interno() &&
+        isValidNotificacao(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().readBy.size() == 0 &&
+        incoming().criadoEm == request.time;
+      allow update: if isValidId(id) && interno() && isNotifRecipient(existing()) &&
+        isValidNotificacao(incoming()) &&
+        incoming().title == existing().title &&
+        incoming().message == existing().message &&
+        incoming().date == existing().date &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().recipientRoles == existing().recipientRoles &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().criadoEm == existing().criadoEm &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['readBy']) &&
+        incoming().readBy.hasAll(existing().readBy) &&
+        incoming().readBy.size() <= existing().readBy.size() + 1 &&
+        request.auth.uid in incoming().readBy;
+      allow delete: if isValidId(id) && admin();
+    }
+
+    match /mail/{id} {
+      allow create: if isValidId(id) && interno();
+      allow read: if isValidId(id) && admin();
+    }
+
+    match /test/{docId} {
+      allow get: if isSignedIn();
     }
   }
 }

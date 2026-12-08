@@ -1,429 +1,227 @@
-import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { Clock } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { useAdminTheme } from './components/ThemeToggle.tsx';
-import { ToastProvider } from './components/ToastProvider.tsx';
-import { auth, authPersistenceReady } from './firebase.ts';
-import { AdminDashboardPage } from './pages/AdminDashboardPage.tsx';
-import { AdminDetailPage } from './pages/AdminDetailPage.tsx';
-import { AdminLoginPage } from './pages/AdminLoginPage.tsx';
-import { AdminUsersPage } from './pages/AdminUsersPage.tsx';
-import { PublicFormPage } from './pages/PublicFormPage.tsx';
-import {
-  extractFirebaseErrorDetails,
-  extractFriendlyFirestoreMessage,
-  recordSessionAudit,
-  resolvePanelUserAccess,
-} from './services/firestoreService.ts';
-import type { PanelUserProfile } from './shared/schema.ts';
+import React, { useState, useEffect } from 'react';
+import { AppProvider, useApp } from './context/AppContext';
+import { Sidebar } from './components/Sidebar';
+import { Header } from './components/Header';
+import { LoginScreen } from './components/LoginScreen';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { PublicRegistrationForm } from './components/PublicRegistrationForm';
 
-const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
-const INACTIVITY_WARNING_MS = 28 * 60 * 1000;
+// Operator views
+import { OperatorDashboard } from './components/operator/OperatorDashboard';
+import { NewRequestModal } from './components/operator/NewRequestModal';
+import { MyRequests } from './components/operator/MyRequests';
+import { InvoicesView } from './components/operator/InvoicesView';
+import { PaymentsView } from './components/operator/PaymentsView';
+import { AccountabilityView } from './components/operator/AccountabilityView';
+import { OperatorHistory } from './components/operator/OperatorHistory';
 
-function hasRegistrationFilterParams(searchStr: string): boolean {
-  if (!searchStr) return false;
-  const params = new URLSearchParams(searchStr);
+// Finance / Admin views
+import { FinanceDashboard } from './components/finance/FinanceDashboard';
+import { ReceivedRequests } from './components/finance/ReceivedRequests';
+import { InvoiceReview } from './components/finance/InvoiceReview';
+import { PaymentsManagement } from './components/finance/PaymentsManagement';
+import { AccountabilityReview } from './components/finance/AccountabilityReview';
+import { ReportsView } from './components/finance/ReportsView';
+import { UsersManagement } from './components/finance/UsersManagement';
+import { AuditLogView } from './components/finance/AuditLogView';
+
+// Team-specific views
+import { NotaTeamDashboard } from './components/teams/NotaTeamDashboard';
+import { NotaFiscaisArea } from './components/teams/NotaFiscaisArea';
+import { AmetaTeamDashboard } from './components/teams/AmetaTeamDashboard';
+import { ComprovantesArea } from './components/teams/ComprovantesArea';
+import { ReimbursementsView } from './components/reimbursements/ReimbursementsView';
+
+function isPublicCadastroUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
   return (
-    params.has('q') ||
-    params.has('ver') ||
-    params.has('status') ||
-    params.has('roles') ||
-    params.has('maritalStatus') ||
-    params.has('dateFrom') ||
-    params.has('dateTo') ||
-    params.has('birthPlace') ||
-    params.has('nationality') ||
-    params.has('unseenOnly') ||
-    params.has('page')
+    params.get('cadastro') === '1' ||
+    window.location.hash === '#/cadastro' ||
+    window.location.pathname.endsWith('/cadastro')
   );
 }
 
-function AppRoutes() {
-  const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
-  const [searchStr, setSearchStr] = useState<string>(() => window.location.search || '');
-  const [panelUser, setPanelUser] = useState<PanelUserProfile | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
-  const [loginNotice, setLoginNotice] = useState<string | null>(null);
-  const [idleWarningVisible, setIdleWarningVisible] = useState(false);
-  const [remainingSeconds, setRemainingSeconds] = useState(120);
+function MainContent() {
+  const { currentUser, activeRole, authReady, syncError, dismissSyncError } = useApp();
+  const [currentTab, setCurrentTab] = useState('op-dashboard');
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showPublicForm, setShowPublicForm] = useState<boolean>(() => isPublicCadastroUrl());
 
-  const { isDark, toggleTheme, setDark } = useAdminTheme();
-  const panelUserRef = useRef<PanelUserProfile | null>(null);
-  panelUserRef.current = panelUser;
-  const lastActivityRef = useRef<number>(Date.now());
-
-  const navigate = useCallback((nextPath: string) => {
-    const currentFull = `${window.location.pathname}${window.location.search}`;
-    if (currentFull !== nextPath) {
-      window.history.pushState({}, '', nextPath);
+  useEffect(() => {
+    if (!currentUser) return;
+    if (currentUser.role === 'vistoria_nota') {
+      setCurrentTab('nota-dashboard');
+    } else if (currentUser.role === 'vistoria_ameta') {
+      setCurrentTab('ameta-dashboard');
+    } else if (currentUser.role === 'operador') {
+      setCurrentTab('op-dashboard');
+    } else {
+      setCurrentTab('fin-dashboard');
     }
-    setPathname(window.location.pathname || '/');
-    setSearchStr(window.location.search || '');
-    window.scrollTo({ top: 0 });
-  }, []);
+  }, [currentUser?.id, currentUser?.role]);
 
-  useEffect(() => {
-    const handlePopState = () => {
-      setPathname(window.location.pathname || '/');
-      setSearchStr(window.location.search || '');
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  if (showPublicForm) {
+    return <PublicRegistrationForm onBackToLogin={() => setShowPublicForm(false)} />;
+  }
 
-  const isAdminRoute = pathname.startsWith('/admin');
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm font-sans">
+        Carregando...
+      </div>
+    );
+  }
 
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', isAdminRoute && isDark);
-  }, [isAdminRoute, isDark]);
+  if (!currentUser) {
+    return <LoginScreen />;
+  }
 
-  useEffect(() => {
-    if (!isAdminRoute) {
-      return;
+  const renderContent = () => {
+    // Hard isolation for Equipe de Vistoria – Notas
+    if (currentUser.role === 'vistoria_nota') {
+      if (currentTab === 'nota-fiscais') return <NotaFiscaisArea />;
+      if (currentTab === 'reembolsos' || currentTab === 'nota-reembolsos') return <ReimbursementsView />;
+      return <NotaTeamDashboard setCurrentTab={setCurrentTab} />;
     }
 
-    let active = true;
-    let settled = false;
-    let unsubscribe = () => {};
+    // Hard isolation for Equipe Vistoria Ameta – Comprovantes
+    if (currentUser.role === 'vistoria_ameta') {
+      if (currentTab === 'ameta-comprovantes') return <ComprovantesArea />;
+      if (currentTab === 'ameta-new-request') return <NewRequestModal setCurrentTab={setCurrentTab} />;
+      if (currentTab === 'ameta-requests') return <MyRequests />;
+      if (currentTab === 'reembolsos' || currentTab === 'ameta-reembolsos') return <ReimbursementsView />;
+      return <AmetaTeamDashboard setCurrentTab={setCurrentTab} />;
+    }
 
-    const safetyTimer = window.setTimeout(() => {
-      if (!active || settled) return;
-      settled = true;
-      setAuthChecked(true);
-    }, 4000);
-
-    void authPersistenceReady
-      .catch(() => {})
-      .then(() => {
-        if (!active) return;
-
-        unsubscribe = onAuthStateChanged(
-          auth,
-          async (firebaseUser) => {
-            if (!active) return;
-
-            if (!firebaseUser) {
-              settled = true;
-              window.clearTimeout(safetyTimer);
-              setPanelUser(null);
-              setIdleWarningVisible(false);
-              setAuthChecked(true);
-              return;
-            }
-
-            try {
-              const access = await Promise.race([
-                resolvePanelUserAccess(firebaseUser),
-                new Promise<never>((_, reject) => {
-                  window.setTimeout(
-                    () => reject(new Error('Tempo limite ao validar perfil em usuarios/{uid}.')),
-                    15000
-                  );
-                }),
-              ]);
-              if (!active) return;
-              settled = true;
-              window.clearTimeout(safetyTimer);
-              if (access.status === 'authorized') {
-                lastActivityRef.current = Date.now();
-                setLoginNotice(null);
-                setPanelUser(access.profile);
-              } else {
-                await signOut(auth).catch(() => {});
-                setPanelUser(null);
-                if (access.status === 'missing_doc') {
-                  setLoginNotice(
-                    `Autenticado no Firebase Auth, mas o documento usuarios/${access.uid} não existe no banco "${access.databaseId}".`
-                  );
-                } else if (access.status === 'inactive') {
-                  setLoginNotice(
-                    `Acesso bloqueado: o documento usuarios/${access.profile.uid} está com ativo = false.`
-                  );
-                } else {
-                  setLoginNotice(
-                    `Acesso negado: o campo role ("${access.rawRole}") em usuarios/${access.uid} não possui permissão para o painel.`
-                  );
-                }
-              }
-            } catch (err) {
-              if (!active) return;
-              settled = true;
-              window.clearTimeout(safetyTimer);
-              const details = extractFirebaseErrorDetails(err);
-              console.error('[Ameta Sessão - Erro Firebase]', {
-                code: details.code || null,
-                message: details.message,
-                error: err,
-              });
-              await signOut(auth).catch(() => {});
-              setPanelUser(null);
-              setLoginNotice(
-                extractFriendlyFirestoreMessage(
-                  err,
-                  'Não foi possível validar sua sessão no Firestore.',
-                  true
-                )
-              );
-            } finally {
-              if (active) {
-                settled = true;
-                window.clearTimeout(safetyTimer);
-                setAuthChecked(true);
-              }
-            }
-          },
-          () => {
-            if (!active) return;
-            settled = true;
-            window.clearTimeout(safetyTimer);
-            setPanelUser(null);
-            setAuthChecked(true);
-          }
+    switch (currentTab) {
+      case 'nota-dashboard':
+        return currentUser.role === 'operador' ? (
+          <OperatorDashboard setCurrentTab={setCurrentTab} />
+        ) : (
+          <NotaTeamDashboard setCurrentTab={setCurrentTab} />
         );
-      });
-
-    return () => {
-      active = false;
-      window.clearTimeout(safetyTimer);
-      unsubscribe();
-    };
-  }, [isAdminRoute]);
-
-  const performLogout = useCallback(
-    async (reason: 'manual' | 'inactivity') => {
-      const currentActor = panelUserRef.current;
-      try {
-        if (currentActor) {
-          await recordSessionAudit(
-            currentActor,
-            reason === 'inactivity' ? 'LOGOUT_INATIVIDADE' : 'LOGOUT'
-          ).catch(() => {});
-        }
-        await signOut(auth);
-      } catch {
-        // ignora erro caso sessão já tenha sido encerrada
-      } finally {
-        setIdleWarningVisible(false);
-        setPanelUser(null);
-        setLoginNotice(
-          reason === 'inactivity'
-            ? 'Sua sessão foi encerrada automaticamente após 30 minutos sem atividade.'
-            : null
+      case 'nota-fiscais':
+        return currentUser.role === 'operador' ? (
+          <OperatorDashboard setCurrentTab={setCurrentTab} />
+        ) : (
+          <NotaFiscaisArea />
         );
-        navigate('/admin/login');
-      }
-    },
-    [navigate]
-  );
-
-  // Controle de expiração automática após 30 minutos de inatividade com aviso prévio (aos 28 min)
-  useEffect(() => {
-    if (!isAdminRoute || !panelUser) {
-      setIdleWarningVisible(false);
-      return;
-    }
-
-    lastActivityRef.current = Date.now();
-    setIdleWarningVisible(false);
-
-    const recordActivity = () => {
-      if (idleWarningVisible) return;
-      lastActivityRef.current = Date.now();
-    };
-
-    const events: Array<keyof WindowEventMap> = [
-      'mousedown',
-      'keydown',
-      'scroll',
-      'touchstart',
-    ];
-    for (const ev of events) {
-      window.addEventListener(ev, recordActivity, { passive: true });
-    }
-
-    const intervalId = window.setInterval(() => {
-      const elapsed = Date.now() - lastActivityRef.current;
-      if (elapsed >= INACTIVITY_TIMEOUT_MS) {
-        window.clearInterval(intervalId);
-        void performLogout('inactivity');
-        return;
-      }
-      if (elapsed >= INACTIVITY_WARNING_MS) {
-        const secsLeft = Math.max(
-          1,
-          Math.ceil((INACTIVITY_TIMEOUT_MS - elapsed) / 1000)
+      case 'ameta-dashboard':
+        return currentUser.role === 'operador' ? (
+          <OperatorDashboard setCurrentTab={setCurrentTab} />
+        ) : (
+          <AmetaTeamDashboard setCurrentTab={setCurrentTab} />
         );
-        setRemainingSeconds(secsLeft);
-        setIdleWarningVisible(true);
-      } else {
-        setIdleWarningVisible(false);
-      }
-    }, 1000);
+      case 'ameta-comprovantes':
+        return currentUser.role === 'operador' ? (
+          <OperatorDashboard setCurrentTab={setCurrentTab} />
+        ) : (
+          <ComprovantesArea />
+        );
 
-    return () => {
-      window.clearInterval(intervalId);
-      for (const ev of events) {
-        window.removeEventListener(ev, recordActivity);
-      }
-    };
-  }, [isAdminRoute, panelUser, idleWarningVisible, performLogout]);
+      // Reembolsos
+      case 'reembolsos':
+      case 'op-reembolsos':
+      case 'ameta-reembolsos':
+      case 'nota-reembolsos':
+      case 'fin-reembolsos':
+        return <ReimbursementsView />;
 
-  const handleStayConnected = () => {
-    lastActivityRef.current = Date.now();
-    setIdleWarningVisible(false);
+      // Operator tabs
+      case 'op-dashboard':
+        return <OperatorDashboard setCurrentTab={setCurrentTab} />;
+      case 'op-new-request':
+        return <NewRequestModal setCurrentTab={setCurrentTab} />;
+      case 'op-requests':
+        return <MyRequests />;
+      case 'op-invoices':
+        return <InvoicesView />;
+      case 'op-payments':
+        return <PaymentsView />;
+      case 'op-accountability':
+        return <AccountabilityView />;
+      case 'op-history':
+        return <OperatorHistory />;
+
+      // Finance / Admin tabs
+      case 'fin-dashboard':
+        return <FinanceDashboard setCurrentTab={setCurrentTab} />;
+      case 'fin-received':
+      case 'fin-auth-nf':
+        return <ReceivedRequests setCurrentTab={setCurrentTab} currentTab={currentTab} />;
+      case 'fin-conf-nf':
+        return <InvoiceReview />;
+      case 'fin-payments':
+        return <PaymentsManagement />;
+      case 'fin-accountability':
+        return <AccountabilityReview />;
+      case 'fin-reports':
+        return <ReportsView />;
+      case 'fin-users':
+        return <UsersManagement />;
+      case 'fin-audit':
+        return <AuditLogView />;
+
+      default:
+        return activeRole === 'operador' ? (
+          <OperatorDashboard setCurrentTab={setCurrentTab} />
+        ) : (
+          <FinanceDashboard setCurrentTab={setCurrentTab} />
+        );
+    }
   };
 
-  useEffect(() => {
-    if (isAdminRoute && authChecked && !panelUser && pathname !== '/admin/login') {
-      navigate('/admin/login');
-    }
-  }, [isAdminRoute, authChecked, panelUser, pathname, navigate]);
+  return (
+    <div className="flex h-[100dvh] bg-slate-100 overflow-hidden font-sans relative">
+      {currentUser.isFirstLogin && <ChangePasswordModal />}
 
-  if (!isAdminRoute) {
-    return <PublicFormPage onNavigate={navigate} />;
-  }
+      {syncError && (
+        <div
+          role="alert"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] w-[92%] max-w-xl bg-red-600 text-white rounded-2xl shadow-2xl px-4 py-3 text-xs font-semibold flex items-start gap-3"
+        >
+          <span className="flex-1">{syncError}</span>
+          <button
+            type="button"
+            onClick={dismissSyncError}
+            className="shrink-0 underline font-bold"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
 
-  if (!authChecked) {
-    return (
-      <div className="min-h-screen bg-[var(--surface-bg)] flex items-center justify-center">
-        <div className="h-7 w-7 rounded-full border-2 border-[#1F2E85] dark:border-[#229A9A] border-t-transparent animate-spin" />
-      </div>
-    );
-  }
-
-  if (!panelUser) {
-    return (
-      <AdminLoginPage
-        isDark={isDark}
-        onToggleTheme={toggleTheme}
-        onLoginSuccess={(user) => {
-          lastActivityRef.current = Date.now();
-          setLoginNotice(null);
-          setPanelUser(user);
-          setAuthChecked(true);
-        }}
-        onNavigate={navigate}
-        externalNotice={loginNotice}
+      <Sidebar
+        currentTab={currentTab}
+        setCurrentTab={setCurrentTab}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
-    );
-  }
-
-  const idleWarningBanner = idleWarningVisible ? (
-    <div
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="idle-warning-title"
-      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[1px]"
-    >
-      <div className="animate-modal-expand w-full max-w-md bg-[var(--surface-card)] border border-[var(--border-default)] rounded-[12px] p-6 shadow-[var(--shadow-elevated)]">
-        <div className="flex items-start gap-3">
-          <div className="h-10 w-10 rounded-[10px] bg-[var(--status-warning-bg)] border border-[var(--status-warning-border)] flex items-center justify-center text-[var(--status-warning)] shrink-0">
-            <Clock className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <h2
-              id="idle-warning-title"
-              className="font-display text-base font-bold text-[var(--text-primary)]"
-            >
-              Sessão prestes a expirar
-            </h2>
-            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-              Por segurança, você será desconectado automaticamente em{' '}
-              <strong className="tabular-nums text-[var(--text-primary)]">
-                {remainingSeconds}s
-              </strong>{' '}
-              por inatividade.
-            </p>
-          </div>
-        </div>
-        <div className="mt-5 flex justify-end gap-2.5">
-          <button
-            type="button"
-            onClick={() => void performLogout('manual')}
-            className="inline-flex h-10 items-center px-3.5 rounded-[10px] border border-[var(--border-default)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-          >
-            Sair agora
-          </button>
-          <button
-            type="button"
-            onClick={handleStayConnected}
-            className="ameta-btn-interactive inline-flex h-10 items-center px-4 rounded-[10px] bg-[#1F2E85] hover:bg-[#2536A8] text-xs font-semibold text-white"
-          >
-            Continuar conectado
-          </button>
-        </div>
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <Header
+          currentTab={currentTab}
+          setCurrentTab={setCurrentTab}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
+        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 custom-scrollbar">
+          {renderContent()}
+        </main>
       </div>
     </div>
-  ) : null;
-
-  if (pathname === '/admin/usuarios' && panelUser.role === 'admin') {
-    return (
-      <>
-        <AdminUsersPage
-          user={panelUser}
-          isDark={isDark}
-          onToggleTheme={toggleTheme}
-          onLogout={() => void performLogout('manual')}
-          onNavigate={navigate}
-        />
-        {idleWarningBanner}
-      </>
-    );
-  }
-
-  const detailMatch = /^\/admin\/cadastros\/([^/]+)$/.exec(pathname);
-  if (detailMatch) {
-    return (
-      <>
-        <AdminDetailPage
-          registrationId={decodeURIComponent(detailMatch[1])}
-          user={panelUser}
-          isDark={isDark}
-          onToggleTheme={toggleTheme}
-          onLogout={() => void performLogout('manual')}
-          onNavigate={navigate}
-        />
-        {idleWarningBanner}
-      </>
-    );
-  }
-
-  const activeSection =
-    pathname === '/admin/cadastros'
-      ? 'cadastros'
-      : pathname === '/admin/termos'
-        ? 'termos'
-        : pathname === '/admin/auditoria'
-          ? 'auditoria'
-          : pathname === '/admin/configuracoes'
-            ? 'configuracoes'
-            : pathname === '/admin' && hasRegistrationFilterParams(searchStr)
-              ? 'cadastros'
-              : 'inicio';
-
-  return (
-    <>
-      <AdminDashboardPage
-        user={panelUser}
-        activeSection={activeSection}
-        isDark={isDark}
-        onToggleTheme={toggleTheme}
-        onSetDark={setDark}
-        onLogout={() => void performLogout('manual')}
-        onNavigate={navigate}
-      />
-      {idleWarningBanner}
-    </>
   );
 }
 
 export default function App() {
   return (
     <ErrorBoundary>
-      <ToastProvider>
-        <AppRoutes />
-      </ToastProvider>
+      <AppProvider>
+        <MainContent />
+      </AppProvider>
     </ErrorBoundary>
   );
 }

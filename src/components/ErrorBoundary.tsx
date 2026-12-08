@@ -1,65 +1,53 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
-
-interface ErrorBoundaryProps {
-  children: ReactNode;
-}
+import React from 'react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
 }
 
-export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = {
-    hasError: false,
-    message: '',
-  };
+export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let display = error.message || 'Erro inesperado na aplicação.';
-    try {
-      const parsed = JSON.parse(display) as { error?: string; path?: string };
-      if (parsed && typeof parsed.error === 'string') {
-        display = parsed.error.toLowerCase().includes('permission')
-          ? `Acesso negado ao recurso (${parsed.path || 'Firestore'}). Verifique suas permissões.`
-          : parsed.error;
-      }
-    } catch {
-      // mantém mensagem padrão
-    }
     return {
       hasError: true,
-      message: display,
+      message: error.message || 'Ocorreu um erro inesperado na aplicação.'
     };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('Erro capturado pelo ErrorBoundary:', error, info);
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('ErrorBoundary caught error:', error, info);
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-6">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm">
-            <h1 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-              Ocorreu um problema ao carregar esta tela
-            </h1>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {this.state.message}
-            </p>
+        <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6 font-sans">
+          <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-5 shadow-2xl">
+            <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="space-y-2">
+              <h2 className="text-lg font-extrabold text-white">Algo deu errado</h2>
+              <p className="text-xs text-slate-400 break-words leading-relaxed">
+                {this.state.message}
+              </p>
+            </div>
             <button
-              type="button"
               onClick={() => window.location.reload()}
-              className="mt-5 inline-flex h-10 items-center px-4 rounded-lg bg-[#0F2942] hover:bg-[#173A5C] dark:bg-slate-100 dark:hover:bg-white text-xs font-semibold text-white dark:text-[#0F2942] transition-colors"
+              className="w-full py-3 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors"
             >
-              Recarregar página
+              <RefreshCw className="w-4 h-4" />
+              <span>Recarregar Sistema</span>
             </button>
           </div>
         </div>
       );
     }
-
     return this.props.children;
   }
 }
