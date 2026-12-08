@@ -1,39 +1,25 @@
-# Especificação de Segurança (Payload-First TDD) — AMETA Equipes
+# Especificação de Segurança Firestore — Ameta Cadastro de Prestadores
 
 ## 1. Invariantes de Dados
-1. **Usuários (`usuarios/{uid}`)**: Apenas usuários ativos (`ativo == true`) acessam o painel. Apenas `admin` cria/edita/exclui perfis ou altera `role`.
-2. **Cadastros Públicos (`cadastros/{id}`)**:
-   - Criação pública aceita **estritamente os 16 campos do formulário** + `status == 'Pendente'` + `criadoEm == request.time`.
-   - Leitura (`get`, `list`) restrita a usuários internos (`interno()` = `admin`, `operador`, `financeiro`, `vistoria_nota`, `vistoria_ameta`).
-   - Atualização restrita à `equipe()` (`admin`, `operador`, `financeiro`); exclusão restrita ao `admin()`.
-3. **Notas Fiscais (`notas/{id}`)**:
-   - Criação apenas por `vistoria_nota` (`eNota()`) ou `admin()`, exigindo `status == 'Emitida'`, `criadoPorUid == request.auth.uid`, `criadoEm == request.time` e existência do prestador em `cadastros`.
-   - Edição por `vistoria_nota` apenas em notas que ele mesmo criou (`resource.data.criadoPorUid == request.auth.uid`) e enquanto estiverem com `status == 'Emitida'`.
-   - Equipe `vistoria_ameta` (`eComp()`) só pode atualizar `['status', 'atualizadoEm']` para `'Comprovada'`.
-   - Exclusão apenas `admin()`.
-4. **Comprovantes (`comprovantes/{id}`)**:
-   - Criação apenas por `vistoria_ameta` (`eComp()`) ou `admin()`, exigindo existência da nota em `notas/{notaId}`, `criadoPorUid == request.auth.uid`, `criadoEm == request.time`, tipo permitido (`application/pdf`, `image/jpeg`, `image/png`) e tamanho `<= 10 MB`.
-   - Atualização proibida (`allow update: if false;`).
-   - Exclusão apenas `admin()`.
-5. **Auditoria (`auditoria/{id}`)**:
-   - Criação permitida para `interno()` (inclui downloads, notas, comprovantes).
-   - Leitura restrita a `interno()`.
-   - Atualização e exclusão proibidas.
-6. **Notificações (`notificacoes/{id}`)**:
-   - Leitura (`get`, `list`) restrita exclusivamente aos destinatários (`recipientUid == request.auth.uid` ou `perfil().role in recipientRoles`).
-   - Criação permitida para `interno()` exigindo `senderUid == request.auth.uid`, `readBy.size() == 0` e `criadoEm == request.time`.
-   - Atualização permitida apenas para destinatários e restrita exclusivamente ao campo `readBy` (adicionando o próprio `request.auth.uid`).
+1. **Envio público estrito (`cadastros`)**: Visitantes não autenticados só podem executar `create` em `/cadastros/{cadastroId}`, fornecendo exatamente os 16 campos do formulário público e os 6 campos de estado inicial (`status == "Novo"`, `observacoes == ""`, `visto == false`, `vistoEm == null`, `criadoEm == request.time`, `atualizadoEm == request.time`). Nenhum campo extra é aceito.
+2. **Isolamento de leitura pública**: Visitantes sem autenticação, contas Firebase Auth sem documento em `/usuarios/{uid}` e usuários com `ativo == false` nunca podem ler (`get` ou `list`), atualizar ou excluir documentos em nenhuma coleção.
+3. **RBAC em duas camadas (`/usuarios/{uid}` com `role: "admin" | "operador"`)**:
+   - `operador` (`ativo == true`): pode ler e listar `cadastros` e `termos`, atualizar exclusivamente `status`, `observacoes`, `visto`, `vistoEm` e `atualizadoEm` em `cadastros`, criar `termos` imutáveis e registrar eventos próprios em `auditoria`. Não pode alterar os 16 campos cadastrais, excluir registros, ler `auditoria` nem gerenciar `usuarios`.
+   - `admin` (`ativo == true`): possui todas as permissões de operador, além de editar os 16 campos de `cadastros`, excluir `cadastros`/`termos`, ler/listar `auditoria` e criar/ler/atualizar/excluir `usuarios` (impedido de desativar, rebaixar ou remover o próprio acesso).
+4. **Imutabilidade de auditoria e termos**: Registros em `/termos` e `/auditoria` nunca podem ser alterados (`allow update: if false;`), e registros em `/auditoria` nunca podem ser excluídos (`allow delete: if false;`).
+5. **Documentos opcionais (`/cadastros/{cadastroId}/documentos/{docTipo}`)**: Aceita apenas os tipos `rg`, `cnh` e `certificado_mei`, com MIME permitido (`application/pdf`, `image/jpeg`, `image/png`, `image/webp`) e tamanho máximo de 700 KB (`conteudoBase64 <= 950000`). Visitantes só podem criar atomicamente junto com o novo cadastro (`getAfter(...).data.criadoEm == request.time`), nunca ler, listar, alterar ou anexar a cadastros já existentes.
+6. **Bloqueio de duplicidade de CPF e CNPJ (`/cadastros_chaves/{chaveId}`)**: Cada cadastro público exige criação atômica das chaves `cpf_<11 dígitos>` e `cnpj_<14 dígitos>` (`update` sempre negado), impedindo dois cadastros com o mesmo CPF ou CNPJ sem expor leitura pública (`allow get, list: if admin();`).
 
-## 2. "Dirty Dozen" Payloads (Tentativas de Ataque Bloqueadas)
-1. **Visitante anônimo lendo `notas`** -> `PERMISSION_DENIED` (`interno()` exige login ativo).
-2. **Visitante anônimo lendo `comprovantes` ou `cadastros`** -> `PERMISSION_DENIED`.
-3. **Formulário público com 17º campo (`adminOverride: true`) em `cadastros`** -> `PERMISSION_DENIED` (`hasOnly` bloqueia campos extras).
-4. **Formulário público omitindo campo obrigatório em `cadastros`** -> `PERMISSION_DENIED` (`hasAll` exige todos os 16 campos + status + criadoEm).
-5. **`vistoria_nota` tentando criar comprovante em `comprovantes`** -> `PERMISSION_DENIED`.
-6. **`vistoria_ameta` tentando criar nota em `notas`** -> `PERMISSION_DENIED`.
-7. **`vistoria_ameta` tentando anexar comprovante com `notaId` inexistente** -> `PERMISSION_DENIED` (`exists(/databases/.../notas/$(notaId))`).
-8. **`vistoria_nota` tentando editar nota criada por outro usuário** -> `PERMISSION_DENIED`.
-9. **`vistoria_nota` tentando editar nota já com status `'Aguardando comprovante'` ou `'Comprovada'`** -> `PERMISSION_DENIED`.
-10. **`vistoria_ameta` tentando editar ou excluir um comprovante** -> `PERMISSION_DENIED`.
-11. **Usuário comum tentando escalar próprio `role` para `'admin'` em `usuarios/{uid}`** -> `PERMISSION_DENIED`.
-12. **Injeção de ID malicioso (>128 chars) ou string gigante (>maxLength) em campos de texto** -> `PERMISSION_DENIED`.
+## 2. Payloads Adversariais ("Dirty Dozen")
+1. **Leitura anônima em `cadastros` ou `documentos`**: Visitante sem login executa `getDoc`/`getDocs` em `cadastros` ou `cadastros/{id}/documentos` -> `PERMISSION_DENIED`.
+2. **Campo fantasma no formulário público**: Visitante envia os 16 campos + `isAdmin: true` -> `PERMISSION_DENIED` (`hasOnly`).
+3. **Status inicial adulterado**: Visitante cria `cadastros` com `status: "Concluído"` ou `visto: true` -> `PERMISSION_DENIED`.
+4. **CPF/CNPJ com formato inválido ou repetido**: Visitante envia `cpf: "111.111.111-11"` ou `cnpj: "00.000.000/0000-00"` -> `PERMISSION_DENIED`.
+5. **Timestamp forjado**: Visitante envia `criadoEm` diferente de `request.time` -> `PERMISSION_DENIED`.
+6. **ID venenoso**: Criação com ID contendo caracteres especiais ou >128 chars -> `PERMISSION_DENIED` (`isValidId`).
+7. **Usuário autenticado fora de `usuarios` ou com `ativo: false`**: Conta Firebase Auth válida sem documento ativo em `/usuarios/{uid}` tenta ler `cadastros` -> `PERMISSION_DENIED`.
+8. **Auto-promoção de privilégio**: `operador` tenta criar/atualizar seu próprio documento em `/usuarios/{uid}` para `role: "admin"` -> `PERMISSION_DENIED`.
+9. **Edição indevida por operador**: `operador` tenta alterar `nomeCompleto` ou `cpf` em `cadastros`, ou excluir `cadastros`/`termos`/`documentos` -> `PERMISSION_DENIED`.
+10. **Leitura ou adulteração de auditoria**: `operador` tenta listar `/auditoria`, ou qualquer usuário tenta atualizar/apagar um log de `/auditoria` -> `PERMISSION_DENIED`.
+11. **Falsificação de ator na auditoria**: Usuário da equipe tenta gravar `/auditoria` com `uid` de outro usuário -> `PERMISSION_DENIED`.
+12. **Termo ou anexo órfão / inválido**: Criação em `/termos` com `cadastroId` inexistente, atualização de `/termos/{id}`, ou anexo público em `/cadastros/{id}/documentos/{docTipo}` fora da criação atômica do cadastro ou com `docTipo`/MIME/tamanho inválido -> `PERMISSION_DENIED`.

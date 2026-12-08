@@ -1,6 +1,6 @@
 {
-  "name": "AMETA - Sistema de Adiantamentos e Prestação de Contas",
-  "description": "Sistema corporativo de controle de adiantamentos financeiros, viagens e prestação de contas para profissionais PJ de vistorias técnicas.",
+  "name": "Ameta – Cadastro de Prestadores (Primeiro Contato)",
+  "description": "Sistema corporativo da Ameta para coleta inicial de dados cadastrais de prestadores de serviço PJ com painel administrativo seguro.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }
