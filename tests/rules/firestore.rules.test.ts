@@ -570,4 +570,94 @@ describe('Firestore Security Rules — Ameta Prestadores', () => {
     await assertSucceeds(deleteDoc(doc(adminDb, 'cadastros', 'cad-existente-1', 'documentos', 'pgr')));
     await assertSucceeds(deleteDoc(doc(adminDb, 'cadastros', 'cad-existente-1', 'validades', 'pgr')));
   });
+
+  it('12. Contratos gerados (contratosGerados): equipe cria/lê, update sempre negado, apenas admin exclui, visitante/inativo negados', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const inativoDb = testEnv
+      .authenticatedContext('inativo-uid', { email: 'inativo@ameta.com.br' })
+      .firestore();
+    const operadorDb = testEnv
+      .authenticatedContext('operador-uid', { email: 'operador@ameta.com.br' })
+      .firestore();
+    const adminDb = testEnv
+      .authenticatedContext('admin-uid', { email: 'admin@ameta.com.br' })
+      .firestore();
+
+    const validContrato = {
+      tipo: 'contrato_equipamento',
+      cadastroId: 'cad-existente-1',
+      camposTemplate: {
+        CONTRATANTE_RAZAO_SOCIAL: 'Ameta Prestação de Serviço Ltda',
+        EQUIP_TIPO: 'Notebook',
+      },
+      formato: 'pdf',
+      geradoPorUid: 'operador-uid',
+      geradoPorNome: 'Operador Ameta',
+      geradoPorEmail: 'operador@ameta.com.br',
+      criadoEm: serverTimestamp(),
+    };
+
+    const opContratoRef = doc(operadorDb, 'contratosGerados', 'contrato-op-1');
+    await assertSucceeds(setDoc(opContratoRef, validContrato));
+    await assertSucceeds(getDoc(opContratoRef));
+    await assertSucceeds(getDocs(collection(operadorDb, 'contratosGerados')));
+
+    // Visitante e inativo não podem ler nem criar
+    await assertFails(getDoc(doc(anonDb, 'contratosGerados', 'contrato-op-1')));
+    await assertFails(getDocs(collection(anonDb, 'contratosGerados')));
+    await assertFails(getDocs(collection(inativoDb, 'contratosGerados')));
+    await assertFails(
+      setDoc(doc(anonDb, 'contratosGerados', 'contrato-anon'), {
+        ...validContrato,
+        geradoPorUid: 'anon',
+      })
+    );
+
+    // cadastroId inexistente ou > 60 chaves em camposTemplate -> NEGADO
+    await assertFails(
+      setDoc(doc(operadorDb, 'contratosGerados', 'contrato-cad-inexistente'), {
+        ...validContrato,
+        cadastroId: 'cad-nao-existe',
+      })
+    );
+
+    const tooManyKeys: Record<string, string> = {};
+    for (let i = 1; i <= 61; i++) {
+      tooManyKeys[`K${i}`] = 'v';
+    }
+    await assertFails(
+      setDoc(doc(operadorDb, 'contratosGerados', 'contrato-muitas-chaves'), {
+        ...validContrato,
+        camposTemplate: tooManyKeys,
+      })
+    );
+
+    // Update sempre negado, inclusive para admin
+    await assertFails(updateDoc(opContratoRef, { formato: 'docx' }));
+    await assertFails(updateDoc(doc(adminDb, 'contratosGerados', 'contrato-op-1'), { formato: 'docx' }));
+
+    // Operador cria auditoria com nova ação de contrato/EPI -> PERMITIDO
+    await assertSucceeds(
+      setDoc(doc(operadorDb, 'auditoria', 'audit-contrato-1'), {
+        acao: 'GEROU_CONTRATO_EQUIPAMENTO_PDF',
+        entidade: 'termos',
+        entidadeId: 'contrato-op-1',
+        cadastroId: 'cad-existente-1',
+        uid: 'operador-uid',
+        nome: 'Operador Ameta',
+        email: 'operador@ameta.com.br',
+        detalhes: {
+          contratoId: 'contrato-op-1',
+          tipoContrato: 'contrato_equipamento',
+          formato: 'PDF',
+          resumo: 'Contrato de Equipamento gerado',
+        },
+        criadoEm: serverTimestamp(),
+      })
+    );
+
+    // Operador NÃO pode excluir registro; Admin PODE
+    await assertFails(deleteDoc(opContratoRef));
+    await assertSucceeds(deleteDoc(doc(adminDb, 'contratosGerados', 'contrato-op-1')));
+  });
 });

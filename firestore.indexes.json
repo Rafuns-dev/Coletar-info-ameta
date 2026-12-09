@@ -98,6 +98,14 @@
       ]
     },
     {
+      "collectionGroup": "contratosGerados",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "cadastroId", "order": "ASCENDING" },
+        { "fieldPath": "criadoEm", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "auditoria",
       "queryScope": "COLLECTION",
       "fields": [

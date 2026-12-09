@@ -56,6 +56,11 @@ import {
   type FilterCriteria,
   type SortOption,
 } from '../shared/searchFilters.ts';
+import {
+  getContractDefinition,
+  type ContractDocumentId,
+} from '../shared/contracts/registry.ts';
+import type { ContratoGeradoHistoryItem } from '../shared/contracts/schema.ts';
 import { COORDINATOR_DOCUMENT_TYPES } from '../utils/documentUpload.ts';
 import {
   formatCEP,
@@ -183,6 +188,32 @@ function mapTermoDoc(id: string, data: Record<string, unknown>): DiscountTermHis
     generatedByName: String(data.geradoPorNome || ''),
     generatedByEmail: String(data.geradoPorEmail || ''),
     createdAt: toIsoString(data.criadoEm),
+  };
+}
+
+function mapContratoGeradoDoc(
+  id: string,
+  data: Record<string, unknown>
+): ContratoGeradoHistoryItem {
+  const rawCampos =
+    data.camposTemplate && typeof data.camposTemplate === 'object'
+      ? (data.camposTemplate as Record<string, unknown>)
+      : {};
+  const camposTemplate: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawCampos)) {
+    camposTemplate[k] = typeof v === 'string' ? v : String(v ?? '');
+  }
+
+  return {
+    id,
+    tipo: (data.tipo as ContractDocumentId) || 'contrato_equipamento',
+    cadastroId: String(data.cadastroId || ''),
+    camposTemplate,
+    formato: data.formato === 'pdf' ? 'pdf' : 'docx',
+    geradoPorUid: String(data.geradoPorUid || ''),
+    geradoPorNome: String(data.geradoPorNome || ''),
+    geradoPorEmail: String(data.geradoPorEmail || ''),
+    criadoEm: toIsoString(data.criadoEm),
   };
 }
 
@@ -1107,9 +1138,10 @@ export async function deleteCadastroWithCascade(
   const path = `cadastros/${cadastroId}`;
   try {
     const cadastroRef = doc(db, 'cadastros', cadastroId);
-    const [cadastroSnap, termosSnap, docsSnap, validadesSnap] = await Promise.all([
+    const [cadastroSnap, termosSnap, contratosSnap, docsSnap, validadesSnap] = await Promise.all([
       getDoc(cadastroRef),
       getDocs(query(collection(db, 'termos'), where('cadastroId', '==', cadastroId))),
+      getDocs(query(collection(db, 'contratosGerados'), where('cadastroId', '==', cadastroId))),
       getDocs(collection(db, 'cadastros', cadastroId, 'documentos')),
       getDocs(collection(db, 'cadastros', cadastroId, 'validades')),
     ]);
@@ -1117,6 +1149,9 @@ export async function deleteCadastroWithCascade(
     const batch = writeBatch(db);
     for (const termoDoc of termosSnap.docs) {
       batch.delete(termoDoc.ref);
+    }
+    for (const contratoDoc of contratosSnap.docs) {
+      batch.delete(contratoDoc.ref);
     }
     for (const anexoDoc of docsSnap.docs) {
       batch.delete(anexoDoc.ref);
@@ -1499,6 +1534,189 @@ export async function recordTermRedownloadAudit(params: {
       formato: params.format.toUpperCase(),
     },
   });
+}
+
+// ==================== CONTRATOS E TERMOS EXTRAS (EQUIPAMENTO / EPI) ====================
+
+export function subscribeToContratosGeradosByCadastro(
+  cadastroId: string,
+  onData: (items: ContratoGeradoHistoryItem[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  const path = 'contratosGerados';
+  const q = query(
+    collection(db, path),
+    where('cadastroId', '==', cadastroId),
+    orderBy('criadoEm', 'desc')
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(snapshot.docs.map((d) => mapContratoGeradoDoc(d.id, d.data())));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeToAllContratosGerados(
+  onData: (items: ContratoGeradoHistoryItem[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  const path = 'contratosGerados';
+  const q = query(collection(db, path), orderBy('criadoEm', 'desc'), limit(300));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(snapshot.docs.map((d) => mapContratoGeradoDoc(d.id, d.data())));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createContratoGeradoWithAudit(params: {
+  cadastroId: string;
+  tipo: ContractDocumentId;
+  camposTemplate: Record<string, string>;
+  formato: 'docx' | 'pdf';
+  actor: PanelUserProfile;
+  razaoSocialHint?: string;
+}): Promise<ContratoGeradoHistoryItem> {
+  const path = 'contratosGerados';
+  const contratoRef = doc(collection(db, path));
+  const nowIso = new Date().toISOString();
+  const definition = getContractDefinition(params.tipo);
+
+  const sanitizedFields: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params.camposTemplate)) {
+    sanitizedFields[k] = String(v ?? '').slice(0, 500);
+  }
+
+  const companyName =
+    params.razaoSocialHint ||
+    sanitizedFields.CONTRATADA_RAZAO_SOCIAL ||
+    sanitizedFields.PRESTADORA_RAZAO_SOCIAL ||
+    sanitizedFields.REPRESENTANTE_NOME ||
+    sanitizedFields.COLAB_NOME ||
+    '';
+
+  const summary =
+    params.tipo === 'contrato_equipamento'
+      ? `${definition.shortTitle} · ${sanitizedFields.EQUIP_TIPO || ''} ${sanitizedFields.EQUIP_MARCA_MODELO || ''} (${companyName})`.slice(0, 400)
+      : `${definition.shortTitle} · ${sanitizedFields.COLAB_NOME || companyName}`.slice(0, 400);
+
+  try {
+    await setDoc(contratoRef, {
+      tipo: params.tipo,
+      cadastroId: params.cadastroId,
+      camposTemplate: sanitizedFields,
+      formato: params.formato,
+      geradoPorUid: params.actor.uid,
+      geradoPorNome: params.actor.nome,
+      geradoPorEmail: params.actor.email,
+      criadoEm: serverTimestamp(),
+    });
+
+    await recordAuditLog({
+      acao:
+        params.formato === 'docx'
+          ? definition.auditActions.generateDocx
+          : definition.auditActions.generatePdf,
+      entidade: 'termos',
+      entidadeId: contratoRef.id,
+      cadastroId: params.cadastroId,
+      actor: params.actor,
+      detalhes: {
+        contratoId: contratoRef.id,
+        tipoContrato: params.tipo,
+        formato: params.formato.toUpperCase(),
+        razaoSocial: companyName.slice(0, 250),
+        resumo: summary,
+      },
+    });
+
+    return {
+      id: contratoRef.id,
+      tipo: params.tipo,
+      cadastroId: params.cadastroId,
+      camposTemplate: sanitizedFields,
+      formato: params.formato,
+      geradoPorUid: params.actor.uid,
+      geradoPorNome: params.actor.nome,
+      geradoPorEmail: params.actor.email,
+      criadoEm: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function recordContratoRedownloadAudit(params: {
+  cadastroId: string;
+  contratoId: string;
+  tipo: ContractDocumentId;
+  format: 'docx' | 'pdf';
+  actor: PanelUserProfile;
+  razaoSocialHint?: string;
+}): Promise<void> {
+  const definition = getContractDefinition(params.tipo);
+  await recordAuditLog({
+    acao:
+      params.format === 'docx'
+        ? definition.auditActions.redownloadDocx
+        : definition.auditActions.redownloadPdf,
+    entidade: 'termos',
+    entidadeId: params.contratoId,
+    cadastroId: params.cadastroId,
+    actor: params.actor,
+    detalhes: {
+      contratoId: params.contratoId,
+      tipoContrato: params.tipo,
+      formato: params.format.toUpperCase(),
+      ...(params.razaoSocialHint ? { razaoSocial: params.razaoSocialHint.slice(0, 250) } : {}),
+      resumo: `Baixou novamente ${definition.shortTitle} (${params.format.toUpperCase()})`,
+    },
+  });
+}
+
+export async function deleteContratoGeradoWithAudit(params: {
+  contratoId: string;
+  cadastroId: string;
+  tipo: ContractDocumentId;
+  actor: PanelUserProfile;
+}): Promise<void> {
+  const path = `contratosGerados/${params.contratoId}`;
+  const definition = getContractDefinition(params.tipo);
+  try {
+    await deleteDoc(doc(db, 'contratosGerados', params.contratoId));
+    await recordAuditLog({
+      acao: 'EXCLUIU_DOCUMENTO',
+      entidade: 'termos',
+      entidadeId: params.contratoId,
+      cadastroId: params.cadastroId,
+      actor: params.actor,
+      detalhes: {
+        contratoId: params.contratoId,
+        tipoContrato: params.tipo,
+        resumo: `Excluiu registro do histórico: ${definition.title}`,
+      },
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 // ==================== AUDITORIA (SOMENTE ADMINISTRADOR LÊ) ====================

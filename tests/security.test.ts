@@ -45,10 +45,16 @@ test('firestore.rules bloqueia leitura pública de cadastros, valida os 16 campo
   assert.match(rulesText, /isCoordinatorDocumentType\(docTipo\)/);
   assert.match(rulesText, /isValidDocumentoAnexo\(incoming\(\), docTipo\)/);
 
-  // Regras de /termos, /usuarios e /auditoria
+  // Regras de /termos, /contratosGerados, /usuarios e /auditoria
   assert.match(rulesText, /match \/termos\/\{termoId\}[\s\S]*allow update:\s*if false;/);
   assert.match(rulesText, /data\.documentosSelecionados is list/);
   assert.match(rulesText, /data\.documentosSelecionados\.size\(\) >= 1/);
+  assert.match(rulesText, /match \/contratosGerados\/\{contratoId\}[\s\S]*allow get, list:\s*if equipe\(\);/);
+  assert.match(rulesText, /match \/contratosGerados\/\{contratoId\}[\s\S]*allow update:\s*if false;/);
+  assert.match(rulesText, /match \/contratosGerados\/\{contratoId\}[\s\S]*allow delete:\s*if isAdmin\(\) && isValidId\(contratoId\);/);
+  assert.match(rulesText, /data\.camposTemplate\.keys\(\)\.size\(\) <= 60/);
+  assert.match(rulesText, /GEROU_CONTRATO_EQUIPAMENTO_DOCX/);
+  assert.match(rulesText, /GEROU_TERMO_EPI_PDF/);
   assert.match(rulesText, /match \/usuarios\/\{uid\}/);
   assert.match(rulesText, /allow list:\s*if isAdmin\(\);/);
   assert.match(rulesText, /match \/auditoria\/\{auditoriaId\}/);

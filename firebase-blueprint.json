@@ -347,6 +347,12 @@
             "GEROU_TERMO_PDF",
             "REBAIXOU_TERMO_DOCX",
             "REBAIXOU_TERMO_PDF",
+            "GEROU_CONTRATO_EQUIPAMENTO_DOCX",
+            "GEROU_CONTRATO_EQUIPAMENTO_PDF",
+            "GEROU_TERMO_EPI_DOCX",
+            "GEROU_TERMO_EPI_PDF",
+            "REBAIXOU_CONTRATO_DOCX",
+            "REBAIXOU_CONTRATO_PDF",
             "CRIOU_USUARIO",
             "ATUALIZOU_USUARIO",
             "REMOVEU_USUARIO",
@@ -535,6 +541,59 @@
         }
       },
       "required": ["tipo", "valorDigitos", "cadastroId", "criadoEm"]
+    },
+    "ContratoGerado": {
+      "title": "Contrato / Termo Gerado",
+      "description": "Registro de Contrato de Uso de Equipamento ou Termo de EPI gerado pela equipe.",
+      "type": "object",
+      "properties": {
+        "tipo": {
+          "type": "string",
+          "enum": ["contrato_equipamento", "termo_epi"]
+        },
+        "cadastroId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "camposTemplate": {
+          "type": "object"
+        },
+        "formato": {
+          "type": "string",
+          "enum": ["docx", "pdf"]
+        },
+        "geradoPorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "geradoPorNome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "geradoPorEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "criadoEm": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tipo",
+        "cadastroId",
+        "camposTemplate",
+        "formato",
+        "geradoPorUid",
+        "geradoPorNome",
+        "geradoPorEmail",
+        "criadoEm"
+      ]
     }
   },
   "firestore": {
@@ -567,6 +626,12 @@
         "$ref": "#/entities/TermoDesconto"
       },
       "description": "Histórico imutável de Termos de Autorização de Desconto gerados."
+    },
+    "/contratosGerados/{contratoId}": {
+      "schema": {
+        "$ref": "#/entities/ContratoGerado"
+      },
+      "description": "Histórico de Contratos de Uso de Equipamento e Termos de EPI gerados pela equipe."
     },
     "/usuarios/{uid}": {
       "schema": {

@@ -25,12 +25,15 @@ import { Controller, useForm } from 'react-hook-form';
 import {
   deleteCadastroDocumento,
   deleteCadastroWithCascade,
+  deleteContratoGeradoWithAudit,
   extractFriendlyFirestoreMessage,
   getCadastroById,
   markCadastroUnseen,
   markCadastroViewed,
+  recordContratoRedownloadAudit,
   recordTermRedownloadAudit,
   subscribeToAuditoriaByCadastro,
+  subscribeToContratosGeradosByCadastro,
   subscribeToDocumentosByCadastro,
   subscribeToTermosByCadastro,
   subscribeToValidadesByCadastro,
@@ -40,6 +43,13 @@ import {
   upsertCadastroDocumento,
   type DocumentValidadeRecord,
 } from '../services/firestoreService.ts';
+import { formatAuditActionLabel } from '../shared/auditLabels.ts';
+import {
+  CONTRACT_LIST,
+  getContractDefinition,
+  type ContractDocumentId,
+} from '../shared/contracts/registry.ts';
+import type { ContratoGeradoHistoryItem } from '../shared/contracts/schema.ts';
 import {
   MARITAL_STATUS_OPTIONS,
   REGISTRATION_STATUS_OPTIONS,
@@ -89,7 +99,15 @@ import {
   exportRegistrationToPdf,
   formatRegistrationAsText,
 } from '../utils/pdfExport.ts';
+import {
+  buildContractFileName,
+  exportContractToDocx,
+  fetchContractTemplateBuffer,
+  triggerBlobDownload,
+} from '../utils/contractDocx.ts';
+import { renderContractPdf } from '../utils/contractPdf.ts';
 import { exportRegistrationToDocx } from '../utils/registrationDocx.ts';
+import { ContractModal } from './ContractModal.tsx';
 import { DiscountTermModal } from './DiscountTermModal.tsx';
 import { useToast } from './ToastProvider.tsx';
 
@@ -204,7 +222,11 @@ export function RegistrationFullscreenModal({
   const [isDeleting, setIsDeleting] = useState(false);
 
   const [termModalOpen, setTermModalOpen] = useState(false);
+  const [contractMenuOpen, setContractMenuOpen] = useState(false);
+  const contractMenuRef = useRef<HTMLDivElement>(null);
+  const [activeContractId, setActiveContractId] = useState<ContractDocumentId | null>(null);
   const [terms, setTerms] = useState<DiscountTermHistoryItem[]>([]);
+  const [contratos, setContratos] = useState<ContratoGeradoHistoryItem[]>([]);
   const [expandedTermIds, setExpandedTermIds] = useState<Record<string, boolean>>({});
   const [attachments, setAttachments] = useState<RegistrationDocumentAttachment[]>([]);
   const [loadingAttachments, setLoadingAttachments] = useState(true);
@@ -228,7 +250,11 @@ export function RegistrationFullscreenModal({
   const [coordinatorModalSubmitting, setCoordinatorModalSubmitting] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [loadingTerms, setLoadingTerms] = useState(true);
+  const [loadingContratos, setLoadingContratos] = useState(true);
   const [redownloadingKey, setRedownloadingKey] = useState<string | null>(null);
+  const [confirmDeleteContrato, setConfirmDeleteContrato] =
+    useState<ContratoGeradoHistoryItem | null>(null);
+  const [deletingContratoId, setDeletingContratoId] = useState<string | null>(null);
 
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
@@ -311,6 +337,18 @@ export function RegistrationFullscreenModal({
       }
     );
 
+    setLoadingContratos(true);
+    const unsubContratos = subscribeToContratosGeradosByCadastro(
+      registrationId,
+      (list) => {
+        setContratos(list);
+        setLoadingContratos(false);
+      },
+      () => {
+        setLoadingContratos(false);
+      }
+    );
+
     setLoadingAttachments(true);
     const unsubDocumentos = subscribeToDocumentosByCadastro(
       registrationId,
@@ -350,6 +388,7 @@ export function RegistrationFullscreenModal({
 
     return () => {
       unsubTermos();
+      unsubContratos();
       unsubDocumentos();
       unsubValidades();
       unsubAuditoria();
@@ -357,8 +396,30 @@ export function RegistrationFullscreenModal({
   }, [registrationId, currentUser.role]);
 
   useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (contractMenuRef.current && !contractMenuRef.current.contains(e.target as Node)) {
+        setContractMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (contractMenuOpen) {
+          setContractMenuOpen(false);
+          return;
+        }
+        if (confirmDeleteContrato) {
+          setConfirmDeleteContrato(null);
+          return;
+        }
+        if (activeContractId) {
+          setActiveContractId(null);
+          return;
+        }
         if (coordinatorUploadModal) {
           setCoordinatorUploadModal(null);
           return;
@@ -383,7 +444,7 @@ export function RegistrationFullscreenModal({
       const tag = target?.tagName?.toLowerCase();
       const isTyping =
         tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable;
-      if (isTyping || isEditing || termModalOpen || coordinatorUploadModal) return;
+      if (isTyping || isEditing || termModalOpen || activeContractId || coordinatorUploadModal) return;
 
       if (e.key === 'ArrowLeft' && prevId) {
         e.preventDefault();
@@ -396,7 +457,20 @@ export function RegistrationFullscreenModal({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, prevId, nextId, onSelectId, isEditing, confirmDeleteOpen, termModalOpen, previewDoc, coordinatorUploadModal]);
+  }, [
+    onClose,
+    prevId,
+    nextId,
+    onSelectId,
+    isEditing,
+    confirmDeleteOpen,
+    termModalOpen,
+    activeContractId,
+    contractMenuOpen,
+    confirmDeleteContrato,
+    previewDoc,
+    coordinatorUploadModal,
+  ]);
 
   const handleUploadAttachment = async (
     tipo: RegistrationDocumentType,
@@ -676,6 +750,65 @@ export function RegistrationFullscreenModal({
     }
   };
 
+  const handleRedownloadContrato = async (
+    item: ContratoGeradoHistoryItem,
+    format: 'docx' | 'pdf'
+  ) => {
+    const def = getContractDefinition(item.tipo);
+    const nameHint =
+      item.camposTemplate.CONTRATADA_RAZAO_SOCIAL ||
+      item.camposTemplate.PRESTADORA_RAZAO_SOCIAL ||
+      record?.fullName ||
+      'ameta';
+    setRedownloadingKey(`${item.id}:${format}`);
+    try {
+      if (format === 'docx') {
+        await exportContractToDocx(item.tipo, item.camposTemplate, nameHint);
+      } else {
+        const templateBuffer = await fetchContractTemplateBuffer(def.templateUrl);
+        const blob = await renderContractPdf(templateBuffer, item.camposTemplate);
+        triggerBlobDownload(blob, buildContractFileName(item.tipo, nameHint, 'pdf'));
+      }
+      await recordContratoRedownloadAudit({
+        cadastroId: registrationId,
+        contratoId: item.id,
+        tipo: item.tipo,
+        format,
+        actor: currentUser,
+        razaoSocialHint: nameHint,
+      }).catch(() => {});
+      showToast(
+        `${def.shortTitle} em ${format === 'docx' ? 'Word (.docx)' : 'PDF'} baixado novamente.`
+      );
+    } catch (err) {
+      showToast(
+        extractFriendlyFirestoreMessage(err, `Não foi possível baixar ${def.shortTitle}.`),
+        'error'
+      );
+    } finally {
+      setRedownloadingKey(null);
+    }
+  };
+
+  const handleDeleteContrato = async () => {
+    if (!confirmDeleteContrato || currentUser.role !== 'admin') return;
+    setDeletingContratoId(confirmDeleteContrato.id);
+    try {
+      await deleteContratoGeradoWithAudit({
+        contratoId: confirmDeleteContrato.id,
+        cadastroId: registrationId,
+        tipo: confirmDeleteContrato.tipo,
+        actor: currentUser,
+      });
+      showToast('Registro removido do histórico.', 'info');
+      setConfirmDeleteContrato(null);
+    } catch (err) {
+      showToast(extractFriendlyFirestoreMessage(err, 'Não foi possível excluir o registro.'), 'error');
+    } finally {
+      setDeletingContratoId(null);
+    }
+  };
+
   const handleDelete = async () => {
     if (!record || currentUser.role !== 'admin') return;
     setIsDeleting(true);
@@ -768,6 +901,51 @@ export function RegistrationFullscreenModal({
                 <ScrollText className="h-3.5 w-3.5 text-[#5eead4]" aria-hidden="true" />
                 <span>Gerar Termo de Autorização de Desconto</span>
               </button>
+
+              <div ref={contractMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={contractMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setContractMenuOpen((prev) => !prev)}
+                  className="ameta-btn-interactive inline-flex h-10 items-center gap-1.5 px-3.5 rounded-[10px] border border-[#229A9A]/60 bg-[#229A9A]/10 hover:bg-[#229A9A]/20 text-xs font-semibold text-[#1b8181] dark:text-[#5eead4] whitespace-nowrap"
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Gerar contrato</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      contractMenuOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {contractMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-64 rounded-[10px] border border-[var(--border-default)] bg-[var(--surface-card)] shadow-[var(--shadow-elevated)] py-1.5 z-30"
+                  >
+                    {CONTRACT_LIST.map((def) => (
+                      <button
+                        key={def.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setContractMenuOpen(false);
+                          setActiveContractId(def.id);
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
+                      >
+                        <span className="block text-xs font-semibold text-[var(--text-primary)]">
+                          {def.shortTitle}
+                        </span>
+                        <span className="block text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                          {def.description}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -1760,7 +1938,7 @@ export function RegistrationFullscreenModal({
                   </div>
                 </section>
 
-                {/* Histórico de termos gerados */}
+                {/* Histórico de termos e contratos gerados */}
                 <section className="bg-[var(--surface-card)] border border-[var(--border-default)] rounded-[12px] overflow-hidden shadow-[var(--shadow-card)]">
                   <div className="px-5 py-3.5 border-b border-[var(--border-default)] bg-[var(--surface-subtle)] flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 min-w-0">
@@ -1769,7 +1947,7 @@ export function RegistrationFullscreenModal({
                         Histórico de termos
                       </h2>
                       <span className="text-xs tabular-nums text-[var(--text-muted)]">
-                        ({terms.length})
+                        ({terms.length + contratos.length})
                       </span>
                     </div>
                     <button
@@ -1782,123 +1960,231 @@ export function RegistrationFullscreenModal({
                     </button>
                   </div>
 
-                  {loadingTerms ? (
+                  {loadingTerms || loadingContratos ? (
                     <div className="p-5 text-xs text-[var(--text-muted)] flex items-center gap-2">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                       <span>Carregando histórico...</span>
                     </div>
-                  ) : terms.length === 0 ? (
+                  ) : terms.length === 0 && contratos.length === 0 ? (
                     <div className="p-5 text-xs text-[var(--text-muted)]">
-                      Nenhum termo gerado para este prestador até o momento.
+                      Nenhum termo ou contrato gerado para este prestador até o momento.
                     </div>
                   ) : (
                     <ul className="divide-y divide-[var(--border-default)]">
-                      {terms.map((term) => {
-                        const paymentSummary =
-                          term.paymentMode === 'integral'
-                            ? 'Integral em nota única'
-                            : term.paymentMode === 'parcelado'
-                              ? `Parcelado (${term.installmentsCount || '—'}x${
-                                  term.installmentValueDisplay
-                                    ? ` de R$ ${term.installmentValueDisplay}`
-                                    : ''
-                                })`
-                              : 'Em branco (manual)';
+                      {[
+                        ...terms.map((t) => ({ kind: 'termo' as const, sortDate: t.createdAt, data: t })),
+                        ...contratos.map((c) => ({ kind: 'contrato' as const, sortDate: c.criadoEm, data: c })),
+                      ]
+                        .sort((a, b) => (b.sortDate || '').localeCompare(a.sortDate || ''))
+                        .map((entry) => {
+                          if (entry.kind === 'termo') {
+                            const term = entry.data;
+                            const paymentSummary =
+                              term.paymentMode === 'integral'
+                                ? 'Integral em nota única'
+                                : term.paymentMode === 'parcelado'
+                                  ? `Parcelado (${term.installmentsCount || '—'}x${
+                                      term.installmentValueDisplay
+                                        ? ` de R$ ${term.installmentValueDisplay}`
+                                        : ''
+                                    })`
+                                  : 'Em branco (manual)';
 
-                        const isDocxLoading = redownloadingKey === `${term.id}:docx`;
-                        const isPdfLoading = redownloadingKey === `${term.id}:pdf`;
-                        const docsList = term.selectedDocuments ?? [];
-                        const isDocsExpanded = Boolean(expandedTermIds[term.id]);
+                            const isDocxLoading = redownloadingKey === `${term.id}:docx`;
+                            const isPdfLoading = redownloadingKey === `${term.id}:pdf`;
+                            const docsList = term.selectedDocuments ?? [];
+                            const isDocsExpanded = Boolean(expandedTermIds[term.id]);
 
-                        return (
-                          <li key={term.id} className="p-4 space-y-2.5">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <p className="text-sm font-bold text-[var(--text-primary)] tabular-nums">
-                                  {term.totalValueDisplay
-                                    ? `R$ ${term.totalValueDisplay}`
-                                    : 'Valor em branco'}
+                            return (
+                              <li key={`termo-${term.id}`} className="p-4 space-y-2.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--status-info-bg)] text-[10px] font-bold text-[#1F2E85] dark:text-[#8fa2ff]">
+                                        Desconto
+                                      </span>
+                                      <p className="text-sm font-bold text-[var(--text-primary)] tabular-nums">
+                                        {term.totalValueDisplay
+                                          ? `R$ ${term.totalValueDisplay}`
+                                          : 'Valor em branco'}
+                                      </p>
+                                    </div>
+                                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                                      {paymentSummary}
+                                      {term.startMonthYear ? ` · Início ${term.startMonthYear}` : ''}
+                                    </p>
+                                  </div>
+                                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                                    {formatDateTimeBR(term.createdAt)}
+                                  </span>
+                                </div>
+
+                                <p className="text-[11.5px] text-[var(--text-muted)] truncate">
+                                  Por <strong className="text-[var(--text-secondary)]">{term.generatedByName}</strong>
+                                  {term.contractorCompanyName ? ` · ${term.contractorCompanyName}` : ''}
                                 </p>
-                                <p className="text-xs text-[var(--text-secondary)]">
-                                  {paymentSummary}
-                                  {term.startMonthYear ? ` · Início ${term.startMonthYear}` : ''}
-                                </p>
+
+                                {docsList.length > 0 && (
+                                  <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-subtle)]">
+                                    <button
+                                      type="button"
+                                      aria-expanded={isDocsExpanded}
+                                      onClick={() =>
+                                        setExpandedTermIds((prev) => ({
+                                          ...prev,
+                                          [term.id]: !prev[term.id],
+                                        }))
+                                      }
+                                      className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-[11.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-[8px] transition-colors"
+                                    >
+                                      <span className="tabular-nums">
+                                        Documentos incluídos ({docsList.length})
+                                      </span>
+                                      <ChevronDown
+                                        className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${
+                                          isDocsExpanded ? 'rotate-180' : ''
+                                        }`}
+                                        aria-hidden="true"
+                                      />
+                                    </button>
+                                    {isDocsExpanded && (
+                                      <ul className="px-3 pb-2.5 pt-1 border-t border-[var(--border-default)] list-disc pl-6 space-y-1 text-[11.5px] text-[var(--text-secondary)]">
+                                        {docsList.map((docLabel, idx) => (
+                                          <li key={`${term.id}-doc-${idx}`}>{docLabel}</li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                  </div>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={redownloadingKey !== null}
+                                    onClick={() => void handleRedownloadDocx(term)}
+                                    className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
+                                  >
+                                    {isDocxLoading ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                    <span>Word (.docx)</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={redownloadingKey !== null}
+                                    onClick={() => void handleRedownloadPdf(term)}
+                                    className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
+                                  >
+                                    {isPdfLoading ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                    <span>PDF</span>
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          }
+
+                          const contrato = entry.data;
+                          const def = getContractDefinition(contrato.tipo);
+                          const isDocxLoading = redownloadingKey === `${contrato.id}:docx`;
+                          const isPdfLoading = redownloadingKey === `${contrato.id}:pdf`;
+                          const subtitle =
+                            contrato.tipo === 'contrato_equipamento'
+                              ? [
+                                  contrato.camposTemplate.EQUIP_TIPO,
+                                  contrato.camposTemplate.EQUIP_MARCA_MODELO,
+                                  contrato.camposTemplate.EQUIP_SERIE
+                                    ? `Série ${contrato.camposTemplate.EQUIP_SERIE}`
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : contrato.camposTemplate.PRESTADORA_RAZAO_SOCIAL ||
+                                contrato.camposTemplate.COLAB_FUNCAO ||
+                                'Termo de Entrega e Devolução de EPI';
+
+                          return (
+                            <li key={`contrato-${contrato.id}`} className="p-4 space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[#229A9A]/15 text-[10px] font-bold text-[#1b8181] dark:text-[#5eead4]">
+                                      {def.filterLabel}
+                                    </span>
+                                    <p className="text-sm font-bold text-[var(--text-primary)] truncate">
+                                      {def.shortTitle}
+                                    </p>
+                                  </div>
+                                  {subtitle && (
+                                    <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+                                      {subtitle}
+                                    </p>
+                                  )}
+                                </div>
+                                <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                                  {formatDateTimeBR(contrato.criadoEm)}
+                                </span>
                               </div>
-                              <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
-                                {formatDateTimeBR(term.createdAt)}
-                              </span>
-                            </div>
 
-                            <p className="text-[11.5px] text-[var(--text-muted)] truncate">
-                              Por <strong className="text-[var(--text-secondary)]">{term.generatedByName}</strong>
-                              {term.contractorCompanyName ? ` · ${term.contractorCompanyName}` : ''}
-                            </p>
+                              <p className="text-[11.5px] text-[var(--text-muted)] truncate">
+                                Por{' '}
+                                <strong className="text-[var(--text-secondary)]">
+                                  {contrato.geradoPorNome}
+                                </strong>{' '}
+                                · Gerado originalmente em {contrato.formato.toUpperCase()}
+                              </p>
 
-                            {docsList.length > 0 && (
-                              <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-subtle)]">
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
                                 <button
                                   type="button"
-                                  aria-expanded={isDocsExpanded}
-                                  onClick={() =>
-                                    setExpandedTermIds((prev) => ({
-                                      ...prev,
-                                      [term.id]: !prev[term.id],
-                                    }))
-                                  }
-                                  className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-[11.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-[8px] transition-colors"
+                                  disabled={redownloadingKey !== null}
+                                  onClick={() => void handleRedownloadContrato(contrato, 'docx')}
+                                  className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
                                 >
-                                  <span className="tabular-nums">
-                                    Documentos incluídos ({docsList.length})
-                                  </span>
-                                  <ChevronDown
-                                    className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${
-                                      isDocsExpanded ? 'rotate-180' : ''
-                                    }`}
-                                    aria-hidden="true"
-                                  />
+                                  {isDocxLoading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                  <span>Word (.docx)</span>
                                 </button>
-                                {isDocsExpanded && (
-                                  <ul className="px-3 pb-2.5 pt-1 border-t border-[var(--border-default)] list-disc pl-6 space-y-1 text-[11.5px] text-[var(--text-secondary)]">
-                                    {docsList.map((docLabel, idx) => (
-                                      <li key={`${term.id}-doc-${idx}`}>{docLabel}</li>
-                                    ))}
-                                  </ul>
+
+                                <button
+                                  type="button"
+                                  disabled={redownloadingKey !== null}
+                                  onClick={() => void handleRedownloadContrato(contrato, 'pdf')}
+                                  className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
+                                >
+                                  {isPdfLoading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                  <span>PDF</span>
+                                </button>
+
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingContratoId === contrato.id}
+                                    onClick={() => setConfirmDeleteContrato(contrato)}
+                                    title="Excluir registro do histórico"
+                                    aria-label="Excluir registro do histórico"
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--status-error-border)] bg-[var(--surface-card)] text-[var(--status-error)] hover:bg-[var(--status-error-bg)] disabled:opacity-50 transition-colors"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
                                 )}
                               </div>
-                            )}
-
-                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                              <button
-                                type="button"
-                                disabled={redownloadingKey !== null}
-                                onClick={() => void handleRedownloadDocx(term)}
-                                className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
-                              >
-                                {isDocxLoading ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                                )}
-                                <span>Word (.docx)</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                disabled={redownloadingKey !== null}
-                                onClick={() => void handleRedownloadPdf(term)}
-                                className="inline-flex h-9 items-center gap-1.5 px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-bg)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
-                              >
-                                {isPdfLoading ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                                )}
-                                <span>PDF</span>
-                              </button>
-                            </div>
-                          </li>
-                        );
-                      })}
+                            </li>
+                          );
+                        })}
                     </ul>
                   )}
                 </section>
@@ -1921,27 +2207,9 @@ export function RegistrationFullscreenModal({
                       <ul className="p-4 space-y-3 max-h-80 overflow-y-auto">
                         {auditLogs.map((log) => {
                           const actionLabel =
-                            log.acao === 'ABRIU_CADASTRO'
-                              ? 'Abriu o cadastro'
-                              : log.acao === 'EDITOU_CADASTRO'
-                                ? 'Editou o cadastro'
-                                : log.acao === 'ALTEROU_STATUS'
-                                  ? `Alterou status (${log.detalhes?.statusAnterior || ''} → ${log.detalhes?.statusNovo || ''})`
-                                  : log.acao === 'SALVOU_OBSERVACOES'
-                                    ? 'Atualizou observações internas'
-                                    : log.acao === 'GEROU_TERMO_DOCX'
-                                      ? 'Gerou Termo (Word .docx)'
-                                      : log.acao === 'GEROU_TERMO_PDF'
-                                        ? 'Gerou Termo (PDF)'
-                                        : log.acao === 'REBAIXOU_TERMO_DOCX'
-                                          ? 'Baixou novamente (Word .docx)'
-                                          : log.acao === 'REBAIXOU_TERMO_PDF'
-                                            ? 'Baixou novamente (PDF)'
-                                            : log.acao === 'ANEXOU_DOCUMENTO'
-                                              ? 'Anexou/atualizou documento'
-                                              : log.acao === 'EXCLUIU_DOCUMENTO'
-                                                ? 'Excluiu documento anexado'
-                                                : log.acao;
+                            log.acao === 'ALTEROU_STATUS'
+                              ? `Alterou status (${log.detalhes?.statusAnterior || ''} → ${log.detalhes?.statusNovo || ''})`
+                              : formatAuditActionLabel(log.acao);
                           return (
                             <li key={log.id} className="relative pl-5 text-xs">
                               <span
@@ -1983,6 +2251,66 @@ export function RegistrationFullscreenModal({
           onClose={() => setTermModalOpen(false)}
           onTermCreated={() => {}}
         />
+      )}
+
+      {activeContractId && record && (
+        <ContractModal
+          contractId={activeContractId}
+          registration={record}
+          currentUser={currentUser}
+          onClose={() => setActiveContractId(null)}
+          onContractCreated={() => {}}
+        />
+      )}
+
+      {confirmDeleteContrato && isAdmin && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-contrato-title"
+          className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[1px]"
+        >
+          <div className="animate-modal-expand w-full max-w-md bg-[var(--surface-card)] border border-[var(--border-default)] rounded-[12px] p-6 shadow-[var(--shadow-elevated)]">
+            <h2
+              id="delete-contrato-title"
+              className="font-display text-lg font-bold text-[var(--text-primary)]"
+            >
+              Excluir registro do histórico
+            </h2>
+            <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
+              Deseja excluir este registro de{' '}
+              <strong className="font-semibold text-[var(--text-primary)]">
+                {getContractDefinition(confirmDeleteContrato.tipo).title}
+              </strong>
+              ? Esta ação não pode ser desfeita.
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={deletingContratoId !== null}
+                onClick={() => setConfirmDeleteContrato(null)}
+                className="inline-flex h-10 items-center px-4 rounded-[10px] border border-[var(--border-default)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingContratoId !== null}
+                onClick={() => void handleDeleteContrato()}
+                className="inline-flex h-10 items-center gap-2 px-4 rounded-[10px] bg-[var(--status-error)] hover:opacity-90 text-xs font-semibold text-white disabled:opacity-60"
+              >
+                {deletingContratoId ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>Excluindo...</span>
+                  </>
+                ) : (
+                  <span>Confirmar exclusão</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {confirmDeleteOpen && record && isAdmin && (

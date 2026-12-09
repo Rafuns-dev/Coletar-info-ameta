@@ -381,6 +381,41 @@ service cloud.firestore {
       && data.criadoEm is timestamp;
     }
 
+    function isValidContratoGerado(data) {
+      return data.keys().hasAll([
+        'tipo',
+        'cadastroId',
+        'camposTemplate',
+        'formato',
+        'geradoPorUid',
+        'geradoPorNome',
+        'geradoPorEmail',
+        'criadoEm'
+      ])
+      && data.keys().hasOnly([
+        'tipo',
+        'cadastroId',
+        'camposTemplate',
+        'formato',
+        'geradoPorUid',
+        'geradoPorNome',
+        'geradoPorEmail',
+        'criadoEm'
+      ])
+      && data.tipo is string
+      && data.tipo in ['contrato_equipamento', 'termo_epi']
+      && isValidId(data.cadastroId)
+      && data.camposTemplate is map
+      && data.camposTemplate.keys().size() >= 1
+      && data.camposTemplate.keys().size() <= 60
+      && data.formato is string
+      && data.formato in ['docx', 'pdf']
+      && isValidId(data.geradoPorUid)
+      && txt(data.geradoPorNome, 1, 150)
+      && txt(data.geradoPorEmail, 3, 160)
+      && data.criadoEm is timestamp;
+    }
+
     function isValidUsuario(data) {
       return data.keys().hasAll([
         'nome',
@@ -416,6 +451,8 @@ service cloud.firestore {
           'statusAnterior',
           'statusNovo',
           'termoId',
+          'contratoId',
+          'tipoContrato',
           'resumo'
         ])
         && (!('formato' in detalhes) || txt(detalhes.formato, 0, 20))
@@ -425,6 +462,8 @@ service cloud.firestore {
         && (!('statusAnterior' in detalhes) || txt(detalhes.statusAnterior, 0, 40))
         && (!('statusNovo' in detalhes) || txt(detalhes.statusNovo, 0, 40))
         && (!('termoId' in detalhes) || txt(detalhes.termoId, 0, 128))
+        && (!('contratoId' in detalhes) || txt(detalhes.contratoId, 0, 128))
+        && (!('tipoContrato' in detalhes) || txt(detalhes.tipoContrato, 0, 60))
         && (!('resumo' in detalhes) || txt(detalhes.resumo, 0, 400));
     }
 
@@ -465,6 +504,12 @@ service cloud.firestore {
         'GEROU_TERMO_PDF',
         'REBAIXOU_TERMO_DOCX',
         'REBAIXOU_TERMO_PDF',
+        'GEROU_CONTRATO_EQUIPAMENTO_DOCX',
+        'GEROU_CONTRATO_EQUIPAMENTO_PDF',
+        'GEROU_TERMO_EPI_DOCX',
+        'GEROU_TERMO_EPI_PDF',
+        'REBAIXOU_CONTRATO_DOCX',
+        'REBAIXOU_CONTRATO_PDF',
         'CRIOU_USUARIO',
         'ATUALIZOU_USUARIO',
         'REMOVEU_USUARIO',
@@ -651,6 +696,21 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isAdmin() && isValidId(termoId);
+    }
+
+    // CONTRATOS E TERMOS EXTRAS GERADOS (EQUIPAMENTO / EPI)
+    match /contratosGerados/{contratoId} {
+      allow get, list: if equipe();
+
+      allow create: if equipe()
+        && isValidId(contratoId)
+        && isValidContratoGerado(incoming())
+        && incoming().geradoPorUid == request.auth.uid
+        && incoming().criadoEm == request.time
+        && exists(/databases/$(database)/documents/cadastros/$(incoming().cadastroId));
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(contratoId);
     }
 
     // AUDITORIA
